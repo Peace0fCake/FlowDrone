@@ -1,0 +1,27 @@
+# Virtual environment
+.venv/
+
+# Model weights
+*.pt
+*.onnx
+*.engine
+
+# Output data
+data/
+runs/
+output/
+
+# Sample videos (large files, not tracked)
+Samples/
+
+# Misc
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+*.log
+.claude/
+FlowDrone/
+
+# Config overrides with secrets (stream URLs, credentials)
+config.local.yaml
