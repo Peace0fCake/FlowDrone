@@ -1,0 +1,23 @@
+{
+  "CAMERA_DFOV_DEG": 82.0,
+  "CAMERA_TILT_DEG": 45.0,
+  "CONFIDENCE_THRESHOLD": 0.35,
+  "DISPLAY": false,
+  "DRONE_ALTITUDE_M": 80.0,
+  "FRAME_SKIP": 1,
+  "GRID_ENABLED": true,
+  "INPUT_DIR": "input",
+  "IOU_THRESHOLD": 0.45,
+  "LIVE_MODE": false,
+  "LOG_HOMOGRAPHY": true,
+  "MODEL_PATH": "model.pt",
+  "OUTPUT_DIR": "output",
+  "QUEUE_MAXSIZE": 30,
+  "RECONNECT_ATTEMPTS": 5,
+  "RECONNECT_DELAY_S": 3.0,
+  "RECORD_RAW": false,
+  "RTMP_URL": "rtmp://localhost:1935/live/drone",
+  "SPEED_LIMIT_KMH": 50.0,
+  "SPEED_LIMIT_MARGIN": 0.075,
+  "VIDEO_OUT": true
+}

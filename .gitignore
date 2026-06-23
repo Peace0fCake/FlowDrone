@@ -1,4 +1,5 @@
 # Virtual environment
+venv/
 .venv/
 
 # Model weights
@@ -6,13 +7,13 @@
 *.onnx
 *.engine
 
-# Output data
-data/
-runs/
+# Output data (each run generates its own sub-folder)
 output/
 
-# Sample videos (large files, not tracked)
-Samples/
+# Input videos (large files, not tracked — only demo.mp4 is committed)
+input/*
+!input/.gitkeep
+!input/demo.mp4
 
 # Misc
 __pycache__/
@@ -21,7 +22,28 @@ __pycache__/
 .DS_Store
 *.log
 .claude/
-FlowDrone/
 
-# Config overrides with secrets (stream URLs, credentials)
+# mediamtx binary and config (downloaded/generated separately)
+mediamtx
+mediamtx.yml
+
+# TLS certs (auto-generated)
+auto.crt
+auto.key
+
+# Runtime config memory (persists dashboard settings between restarts)
+config_memory.json
+
+# Sample / scratch directories
+Samples/
+FlowDrone/
+data/
+runs/
+
+# Dev/debug scripts (not part of the product)
+test_pipeline.py
+diagnose.py
+Preview/
+
+# Local config overrides
 config.local.yaml

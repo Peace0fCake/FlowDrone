@@ -1,0 +1,2320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FlowDrone Dashboard</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+  body { background:#0f1117; color:#e2e8f0; font-family:'Inter',system-ui,sans-serif; }
+  ::-webkit-scrollbar { width:6px; height:6px; }
+  ::-webkit-scrollbar-track { background:#1e2130; }
+  ::-webkit-scrollbar-thumb { background:#3a4060; border-radius:3px; }
+  .badge-flag   { background:#ef4444; }
+  .badge-live   { background:#22c55e; animation:pulse 1.5s infinite; }
+  .badge-ok     { background:#22c55e; }
+  .badge-recal  { background:#f59e0b; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.5} }
+  .tab-active   { border-bottom:2px solid #6366f1; color:#a5b4fc; }
+  .tab-inactive { border-bottom:2px solid transparent; color:#64748b; }
+  .row-hover:hover { background:#1e2130; cursor:pointer; }
+  /* Filter buttons never wrap their label or shrink (survives setFilter's class reset) */
+  .filter-btn { white-space:nowrap; flex-shrink:0; }
+  details summary { list-style:none; cursor:pointer; user-select:none; }
+  details summary::-webkit-details-marker { display:none; }
+  /* Disclosure marker drawn with CSS borders (vector, no glyph) */
+  details summary::before {
+    content:''; display:inline-block; width:0; height:0; margin-right:7px;
+    border-left:5px solid #64748b; border-top:4px solid transparent;
+    border-bottom:4px solid transparent; vertical-align:middle;
+    transition:transform .15s;
+  }
+  details[open] summary::before { transform:rotate(90deg); }
+  /* ── Resize handles ── */
+  .col-handle {
+    width: 5px; flex-shrink: 0; cursor: col-resize;
+    background: transparent;
+    border-left: 1px solid #2a2f45;
+    transition: background .15s, border-color .15s;
+  }
+  .col-handle:hover, .col-handle.dragging { background: rgba(99,102,241,.25); border-color: #6366f1; }
+  .row-handle {
+    height: 5px; flex-shrink: 0; cursor: row-resize;
+    background: transparent;
+    border-top: 1px solid #2a2f45;
+    transition: background .15s, border-color .15s;
+  }
+  .row-handle:hover, .row-handle.dragging { background: rgba(99,102,241,.25); border-color: #6366f1; }
+  /* Per-column resize grips in the vehicle table header */
+  .veh-col-handle {
+    position:absolute; top:-6px; bottom:-6px; right:-3px; width:7px;
+    cursor:col-resize; z-index:5; border-radius:2px;
+    transition:background .15s;
+  }
+  .veh-col-handle:hover, .veh-col-handle.dragging { background:rgba(99,102,241,.35); }
+  /* Homography chart resize grips.
+     Vertical grips: inner sits on the XY plot's right edge (resizes XY width),
+     outer sits on the grid's right edge (resizes the Y-over-time plot width).
+     Horizontal grips mirror this for heights. */
+  #hom-grip-w-main, #hom-grip-w-side {
+    position:absolute; top:0; bottom:0; width:7px; cursor:col-resize; z-index:6;
+    border-radius:3px; transition:background .15s; transform:translateX(-50%);
+  }
+  #hom-grip-h-main, #hom-grip-h-bot {
+    position:absolute; left:0; right:0; height:7px; cursor:row-resize; z-index:6;
+    border-radius:3px; transition:background .15s; transform:translateY(-50%);
+  }
+  #hom-grip-w-main { left:calc(var(--hom-main-w,340px) + 2px); }
+  #hom-grip-w-side { left:calc(var(--hom-main-w,340px) + var(--hom-side-w,150px) + 4px); }
+  #hom-grip-h-main { top:calc(var(--hom-main-h,230px) + 2px); }
+  #hom-grip-h-bot  { top:calc(var(--hom-main-h,230px) + var(--hom-bot-h,110px) + 4px); }
+  #hom-grip-w-main:hover, #hom-grip-w-main.dragging,
+  #hom-grip-w-side:hover, #hom-grip-w-side.dragging,
+  #hom-grip-h-main:hover, #hom-grip-h-main.dragging,
+  #hom-grip-h-bot:hover,  #hom-grip-h-bot.dragging { background:rgba(99,102,248,.35); }
+</style>
+
+<!-- Monochrome palette. Colours flow from these variables so the whole theme can
+     be retuned in one place; semantic colours (status pills, flags, charts) stay
+     as-is on purpose so they remain readable. -->
+<style id="theme-vars">
+  /* Dark is the default. The full light palette lives in one place (--light-*),
+     applied either when the user explicitly picks light ([data-theme="light"])
+     or — when they haven't chosen — by the OS preference. */
+  body, body[data-theme="dark"]{
+    --accent:#52525b; --accent-hover:#71717a; --accent-text:#d4d4d8; --accent-on:#f4f4f5;
+    --accent-soft:rgba(255,255,255,.10); --tabline:#f4f4f5; --tabtext:#fafafa;
+    --bg0:#0a0a0a; --bg1:#161616; --bg2:#1f1f1f; --bd1:#2e2e2e; --bd2:#404040;
+    --text:#e2e8f0;
+    --s200:#e2e8f0; --s300:#cbd5e1; --s400:#94a3b8; --s500:#64748b; --s600:#475569; --s700:#334155;
+    --btn:#334155; --btn-hover:#475569; --divide:#2a2f45;
+  }
+  body[data-theme="light"]{
+    --accent:#3f3f46; --accent-hover:#52525b; --accent-text:#3f3f46; --accent-on:#f4f4f5;
+    --accent-soft:rgba(0,0,0,.06); --tabline:#18181b; --tabtext:#18181b;
+    --bg0:#ffffff; --bg1:#f1f5f9; --bg2:#e8edf3; --bd1:#d8dee8; --bd2:#c2cad8;
+    --text:#1e293b;
+    --s200:#1e293b; --s300:#334155; --s400:#475569; --s500:#64748b; --s600:#94a3b8; --s700:#cbd5e1;
+    --btn:#e2e8f0; --btn-hover:#cbd5e1; --divide:#dce3ec;
+  }
+  @media (prefers-color-scheme: light){
+    body:not([data-theme]){
+      --accent:#3f3f46; --accent-hover:#52525b; --accent-text:#3f3f46; --accent-on:#f4f4f5;
+      --accent-soft:rgba(0,0,0,.06); --tabline:#18181b; --tabtext:#18181b;
+      --bg0:#ffffff; --bg1:#f1f5f9; --bg2:#e8edf3; --bd1:#d8dee8; --bd2:#c2cad8;
+      --text:#1e293b;
+      --s200:#1e293b; --s300:#334155; --s400:#475569; --s500:#64748b; --s600:#94a3b8; --s700:#cbd5e1;
+      --btn:#e2e8f0; --btn-hover:#cbd5e1; --divide:#dce3ec;
+    }
+  }
+
+  /* Drive the concrete accent/surface colours from the variables above. */
+  .bg-indigo-600,.bg-indigo-700{ background-color:var(--accent)!important; }
+  .bg-violet-700{ background-color:var(--accent)!important; }
+  .hover\:bg-indigo-500:hover{ background-color:var(--accent-hover)!important; }
+  .hover\:bg-violet-600:hover{ background-color:var(--accent-hover)!important; }
+  .text-indigo-400,.text-indigo-300,.text-indigo-200{ color:var(--accent-text)!important; }
+  .text-indigo-100{ color:var(--accent-on)!important; }   /* sits on the accent bg (badges) */
+  .hover\:text-indigo-300:hover{ color:var(--accent-hover)!important; }
+  .border-indigo-500{ border-color:var(--accent)!important; }
+  .bg-indigo-900\/40,.bg-indigo-900\/50{ background-color:var(--accent-soft)!important; }
+  .tab-active{ border-bottom-color:var(--tabline)!important; color:var(--tabtext)!important; }
+  /* Background / surface retint */
+  body{ background:var(--bg0)!important; color:var(--text)!important; }
+  .bg-\[\#0f1117\]{ background-color:var(--bg0)!important; }
+  .bg-\[\#161b27\]{ background-color:var(--bg1)!important; }
+  .bg-\[\#1e2130\]{ background-color:var(--bg2)!important; }
+  .border-\[\#2a2f45\]{ border-color:var(--bd1)!important; }
+  .border-\[\#3a4060\]{ border-color:var(--bd2)!important; }
+  /* Text greys, secondary buttons and row dividers — theme-aware (dark values
+     equal the original slate colours, so dark mode is visually unchanged). */
+  .text-slate-200{ color:var(--s200)!important; }
+  .text-slate-300{ color:var(--s300)!important; }
+  .text-slate-400{ color:var(--s400)!important; }
+  .text-slate-500{ color:var(--s500)!important; }
+  .text-slate-600{ color:var(--s600)!important; }
+  .text-slate-700{ color:var(--s700)!important; }
+  .bg-slate-700{ background-color:var(--btn)!important; }
+  .hover\:bg-slate-600:hover{ background-color:var(--btn-hover)!important; }
+  .divide-\[\#2a2f45\] > :not([hidden]) ~ :not([hidden]),
+  .divide-\[\#1e2130\] > :not([hidden]) ~ :not([hidden]),
+  .divide-\[\#1a1f30\] > :not([hidden]) ~ :not([hidden]){ border-color:var(--divide)!important; }
+</style>
+</head>
+<body class="flex flex-col h-screen overflow-hidden">
+<!-- Apply a saved theme choice before paint to avoid a flash; if none, CSS falls
+     back to the OS preference (prefers-color-scheme). -->
+<script>try{var _t=localStorage.getItem('theme');if(_t)document.body.setAttribute('data-theme',_t);}catch(e){}</script>
+
+<!-- ── Top bar ────────────────────────────────────────────────── -->
+<header class="flex items-center gap-4 px-5 py-3 bg-[#161b27] border-b border-[#2a2f45] shrink-0">
+  <span class="text-lg font-bold tracking-wide text-indigo-400 shrink-0">FlowDrone</span>
+
+  <!-- Mode toggle: Archive | Video  Live -->
+  <div class="flex items-center gap-1.5 shrink-0">
+    <div class="bg-[#0f1117] rounded-md p-0.5">
+      <button id="hdr-recorded" onclick="setMode('recorded')"
+        class="px-3 py-1 rounded text-xs bg-indigo-600 text-white">Log</button>
+    </div>
+    <span class="text-[#3a4060] select-none font-light">|</span>
+    <div class="flex gap-0.5 bg-[#0f1117] rounded-md p-0.5">
+      <button id="hdr-video" onclick="setMode('video')"
+        class="px-3 py-1 rounded text-xs text-slate-400 hover:text-slate-200">Video</button>
+      <button id="hdr-live" onclick="setMode('live')"
+        class="px-3 py-1 rounded text-xs text-slate-400 hover:text-slate-200">Live</button>
+    </div>
+  </div>
+
+  <div class="flex-1"></div>
+
+  <!-- Status (right-aligned) -->
+  <div class="flex items-center gap-3 text-xs">
+    <!-- Live-mode pills: hidden in file mode -->
+    <div id="pills-live" class="flex items-center gap-2 pr-2 border-r border-[#2a2f45]" style="display:none">
+      <span class="text-slate-500">mediamtx</span>
+      <span id="pill-mediamtx" class="w-2 h-2 rounded-full bg-slate-600"></span>
+      <span class="text-slate-500">stream</span>
+      <span id="pill-stream"   class="w-2 h-2 rounded-full bg-slate-600"></span>
+    </div>
+    <!-- Pipeline pill — hidden in Log mode (no live pipeline there) -->
+    <div id="pills-pipeline" class="flex items-center gap-2 border-r border-[#2a2f45] pr-3">
+      <span class="text-slate-500">pipeline</span>
+      <span id="pill-pipeline" class="w-2 h-2 rounded-full bg-slate-600"></span>
+    </div>
+    <span id="status-badge" class="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-700 text-slate-300">IDLE</span>
+    <span id="mode-label"  class="text-slate-400 max-w-[180px] truncate"></span>
+    <button id="hdr-start-btn" onclick="startFromHeader()"
+      class="px-3 py-1 rounded bg-green-700 hover:bg-green-600 text-white text-xs inline-flex items-center gap-1"><span data-icon="play"></span> Start</button>
+    <button id="hdr-stop-btn" onclick="stopPipeline()"
+      class="px-3 py-1 rounded bg-red-700 hover:bg-red-600 text-white text-xs inline-flex items-center gap-1"><span data-icon="stop"></span> Stop</button>
+    <button id="rec-btn" onclick="toggleRecord()" style="display:none"
+      class="px-3 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 inline-flex items-center gap-1"><span data-icon="record" data-icon-cls="w-3 h-3 text-red-500"></span> REC</button>
+    <button id="reanalyse-btn" onclick="reanalyse()" style="display:none"
+      class="px-3 py-1 rounded bg-violet-700 hover:bg-violet-600 text-white text-xs inline-flex items-center gap-1" title="Re-run full analysis on the last recorded stream"><span data-icon="refresh"></span> Re-analyse</button>
+    <a href="/api/export_csv"
+      class="px-3 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 inline-flex items-center gap-1"><span data-icon="download"></span> CSV</a>
+    <button id="theme-toggle" onclick="toggleTheme()" title="Toggle light / dark theme"
+      class="px-2 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 inline-flex items-center justify-center"><span id="theme-icon"></span></button>
+  </div>
+</header>
+
+<!-- ── Main layout — three columns ────────────────────────────── -->
+<div class="flex flex-1 overflow-hidden" id="main-cols">
+
+  <!-- Col 1 (42%): video + stats + tabs ─────────────────────── -->
+  <div id="col1" class="flex flex-col shrink-0" style="width:42%;min-width:440px">
+
+    <!-- Video feed / playback -->
+    <div id="video-pane" class="relative bg-black flex items-center justify-center" style="height:56%;min-height:248px">
+      <img id="feed" src="/video_feed" class="max-h-full max-w-full object-contain">
+      <video id="feed-video" class="hidden max-h-full max-w-full object-contain"
+        controls preload="metadata"></video>
+      <!-- Annotated / Raw toggle — only shown in Recorded mode when raw.mp4 exists -->
+      <div id="rec-view-toggle" class="hidden absolute top-2 right-2 flex gap-1 z-10">
+        <button id="btn-view-annotated" onclick="setRecView('annotated')"
+          class="px-2 py-0.5 text-xs rounded bg-indigo-600 text-white">Annotated</button>
+        <button id="btn-view-raw" onclick="setRecView('raw')"
+          class="px-2 py-0.5 text-xs rounded bg-gray-700 text-gray-300">Raw</button>
+      </div>
+    </div>
+
+    <!-- Row resize handle: drag to adjust video vs tabs height -->
+    <div class="row-handle" id="row-handle"></div>
+
+    <!-- Stats bar -->
+    <div class="flex flex-wrap gap-4 px-4 py-2 bg-[#161b27] border-b border-[#2a2f45] text-xs text-slate-400 shrink-0">
+      <span>Frame <b id="s-frame" class="text-slate-200">—</b></span>
+      <span>Tracks <b id="s-tracks" class="text-slate-200">—</b></span>
+      <span>Flagged <b id="s-flagged" class="text-red-400">—</b></span>
+      <span>Queue <b id="s-queue" class="text-slate-200">—</b></span>
+      <span>Flow <b id="s-flow" class="text-green-400">—</b></span>
+      <span>Error <b id="s-error" class="text-slate-200">—</b> px</span>
+      <span>Features <b id="s-feat" class="text-slate-200">—</b></span>
+    </div>
+
+    <!-- Bottom tabs -->
+    <div class="flex border-b border-[#2a2f45] text-xs shrink-0">
+      <button class="tab px-4 py-2 tab-active"  data-tab="setup"   onclick="switchTab('setup')">Setup</button>
+      <button class="tab px-4 py-2 tab-inactive" data-tab="homlog"  onclick="switchTab('homlog')">Homography Log</button>
+    </div>
+
+    <!-- Subtle progress line: video playback (Log) or live analysis progress.
+         Sits flush under the tab header so it never disturbs the layout. -->
+    <div id="vid-progress" class="h-[2px] bg-[#0f1117] shrink-0">
+      <div id="vid-progress-bar" class="h-full bg-indigo-500/70 transition-[width] duration-150 ease-linear" style="width:0%"></div>
+    </div>
+
+    <!-- Tab panels -->
+    <div class="flex-1 flex flex-col overflow-hidden text-xs">
+
+      <!-- Setup panel: mode source/action (left) + analysis config (right) -->
+      <div id="tab-setup" class="flex flex-1 min-h-0 overflow-hidden">
+
+        <!-- Left: mode-dependent source / action -->
+        <div class="flex flex-col flex-1 min-w-0 gap-4 p-4 overflow-y-auto border-r border-[#2a2f45]">
+        <div id="src-video" class="space-y-1">
+          <p class="text-slate-400">Input video <span class="text-slate-600 text-[10px]">from input/</span></p>
+          <input id="file-search" type="text" placeholder="Search files…"
+            oninput="filterFiles()"
+            class="w-full bg-[#1e2130] border border-[#3a4060] rounded px-2 py-1 text-slate-200 text-xs">
+          <div id="file-list"
+            class="max-h-40 overflow-y-auto rounded border border-[#3a4060] text-xs divide-y divide-[#2a2f45] bg-[#0f1117]">
+          </div>
+          <p class="text-slate-600 text-[10px] pt-1">— or enter a custom path —</p>
+          <div class="flex gap-1">
+            <input id="file-custom" type="text" placeholder="Absolute or relative path…"
+              class="flex-1 bg-[#1e2130] border border-[#3a4060] rounded px-2 py-0.5 text-slate-200 text-xs font-mono">
+            <button id="browse-btn" onclick="browseFile()" title="Open file browser"
+              class="px-3 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs shrink-0">Browse</button>
+          </div>
+          <div class="flex gap-2 mt-1">
+            <button onclick="startVideo()"
+              class="px-4 py-1.5 rounded bg-green-700 hover:bg-green-600 text-white text-xs inline-flex items-center gap-1"><span data-icon="play"></span> Start analysis</button>
+            <button onclick="stopPipeline()"
+              class="px-4 py-1.5 rounded bg-red-700 hover:bg-red-600 text-white text-xs inline-flex items-center gap-1"><span data-icon="stop"></span> Stop</button>
+          </div>
+        </div>
+        <!-- Recorded playback panel — left: run list | right: run detail -->
+        <div id="src-recorded" class="hidden flex flex-row flex-1 min-h-0 gap-2">
+
+          <!-- Left: run list -->
+          <div class="flex flex-col w-1/2 min-h-0 min-w-0">
+            <div class="flex items-center justify-between shrink-0 mb-1">
+              <p class="text-slate-400">Analysed runs <span class="text-slate-600 text-[10px]">from output/</span></p>
+              <button onclick="loadOutputs()"
+                class="text-slate-500 text-[10px] hover:text-slate-300 inline-flex items-center gap-1"><span data-icon="refresh" data-icon-cls="w-3 h-3"></span> Refresh</button>
+            </div>
+            <div id="output-list"
+              class="flex-1 min-h-0 overflow-y-auto rounded border border-[#3a4060] divide-y divide-[#2a2f45] bg-[#0f1117]">
+            </div>
+            <p id="output-empty" class="hidden text-slate-600 text-[10px] shrink-0 mt-1">No analysed runs found in output/</p>
+          </div>
+
+          <!-- Right: run detail / config -->
+          <div class="flex flex-col w-1/2 min-h-0 min-w-0 border-l border-[#2a2f45] pl-2">
+            <!-- Empty state -->
+            <div id="run-detail-empty" class="flex-1 flex items-center justify-center text-slate-600 text-[11px]">
+              Select a run to view config
+            </div>
+            <!-- Populated state -->
+            <div id="run-detail-panel" class="hidden flex flex-col h-full min-h-0 gap-2">
+              <!-- Run name + meta -->
+              <div class="shrink-0 space-y-1">
+                <div id="rd-badges" class="flex items-center gap-2 flex-wrap"></div>
+                <p id="rd-name" class="font-mono text-[10px] text-slate-400 truncate"></p>
+              </div>
+              <hr class="border-[#2a2f45] shrink-0">
+              <!-- Config fields (read-only summary) -->
+              <div class="flex-1 min-h-0 overflow-y-auto space-y-1.5" id="rd-cfg-fields"></div>
+            </div>
+          </div>
+
+        </div>
+
+        <div id="src-live" class="hidden space-y-3">
+          <p class="text-slate-400">Live stream <span class="text-slate-600 text-[10px]">drone → mediamtx → analysis</span></p>
+          <!-- Stream & recording settings (moved here from Config) -->
+          <div id="stream-config" class="space-y-1.5"></div>
+          <p class="text-slate-600 text-[10px]">mediamtx starts automatically. Drone pushes to your machine's IP:1935.</p>
+          <div class="flex gap-2 items-center">
+            <button onclick="startLive()"
+              class="px-4 py-1.5 rounded bg-green-700 hover:bg-green-600 text-white text-xs inline-flex items-center gap-1"><span data-icon="play"></span> Start stream</button>
+            <button onclick="stopPipeline()"
+              class="px-4 py-1.5 rounded bg-red-700 hover:bg-red-600 text-white text-xs inline-flex items-center gap-1"><span data-icon="stop"></span> Stop</button>
+            <button onclick="saveConfig()"
+              class="px-3 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs">Save</button>
+          </div>
+        </div>
+        </div><!-- /left -->
+
+        <!-- Right: analysis config (compact) / run config + actions (Log mode) -->
+        <div class="flex flex-col w-52 shrink-0 p-3 overflow-y-auto">
+          <!-- Editable config (Video / Live modes) -->
+          <div id="config-edit-section">
+            <p class="text-slate-400 font-semibold mb-2">Analysis config</p>
+            <div id="config-primary" class="space-y-1.5"></div>
+            <details id="cfg-advanced" class="mt-2">
+              <summary class="py-1 text-slate-400 hover:text-slate-200">Advanced</summary>
+              <div id="config-advanced" class="space-y-1.5 mt-2 pt-2 border-t border-[#2a2f45]"></div>
+            </details>
+            <button onclick="saveConfig()"
+              class="mt-3 px-3 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-xs shrink-0">Save config</button>
+            <p id="config-msg" class="text-slate-400 mt-1 text-[10px]"></p>
+          </div>
+          <!-- Run config + actions (Log mode) -->
+          <div id="config-run-section" class="hidden">
+            <p class="text-slate-400 font-semibold mb-2">Run config</p>
+            <div id="run-cfg-col" class="space-y-1.5"></div>
+            <div id="run-actions" class="hidden flex flex-col gap-2 mt-3 pt-3 border-t border-[#2a2f45]">
+              <button id="rd-reanalyse-btn" onclick="reanalyseSelected()"
+                class="w-full px-2 py-1.5 rounded bg-violet-700 hover:bg-violet-600 text-white text-xs inline-flex items-center justify-center gap-1"><span data-icon="refresh"></span> Re-analyse</button>
+              <button id="rd-recompute-btn" onclick="recomputeSelected()"
+                title="Re-derive all metrics from this run's saved point data using the current algorithms — no video re-analysis. Use after an app update adds or changes computed values."
+                class="w-full px-2 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs inline-flex items-center justify-center gap-1"><span data-icon="refresh"></span> Recompute</button>
+              <button onclick="deleteSelected()"
+                class="w-full px-2 py-1.5 rounded bg-red-800 hover:bg-red-700 text-white text-xs inline-flex items-center justify-center gap-1"><span data-icon="x"></span> Delete</button>
+            </div>
+            <p id="config-run-empty" class="text-slate-600 text-[10px] mt-2">Select a run to view its config</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Homography log panel -->
+      <div id="tab-homlog" class="p-4 hidden overflow-y-auto">
+        <div class="flex items-center gap-2 mb-2">
+          <button id="hom-reset-btn" onclick="resetHomography()" style="display:none"
+            title="Re-baseline the homography from the current frame — use after repositioning the drone mid-stream"
+            class="px-3 py-1 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs inline-flex items-center gap-1"><span data-icon="refresh" data-icon-cls="w-3 h-3"></span> Reset</button>
+          <p id="hom-msg" class="text-slate-500 text-xs"></p>
+        </div>
+
+        <p class="text-slate-400 text-xs mb-1">Drone ground track <span class="text-slate-600 text-[10px]">(metres, relative to start · hover to scrub)</span></p>
+        <!-- Marginal layout: XY trajectory (main) · Y-over-time to the right · X-over-time below.
+             All four sizes are independently drag-adjustable:
+               · inner grips (on the XY plot's edges) resize the XY trajectory itself,
+               · outer grips (on the far edges) resize the dedicated time plots.
+             The grid sizes to its content so growing one chart never shrinks another. -->
+        <div id="hom-traj-grid"
+             style="display:grid;
+                    grid-template-columns:var(--hom-main-w,340px) var(--hom-side-w,150px);
+                    grid-template-rows:var(--hom-main-h,230px) var(--hom-bot-h,110px);
+                    gap:4px;width:max-content;max-width:100%;position:relative">
+          <div class="relative bg-[#0f1117] rounded border border-[#2a2f45]"><canvas id="hom-traj"></canvas></div>
+          <div class="relative bg-[#0f1117] rounded border border-[#2a2f45]"><canvas id="hom-y"></canvas></div>
+          <div class="relative bg-[#0f1117] rounded border border-[#2a2f45]"><canvas id="hom-x"></canvas></div>
+          <div id="hom-readout" class="flex flex-col items-center justify-center text-[10px] text-slate-400 font-mono leading-tight"></div>
+          <div id="hom-grip-w-main" title="Drag to resize the XY graph width"></div>
+          <div id="hom-grip-w-side" title="Drag to resize the Y-over-time graph width"></div>
+          <div id="hom-grip-h-main" title="Drag to resize the XY graph height"></div>
+          <div id="hom-grip-h-bot"  title="Drag to resize the X-over-time graph height"></div>
+        </div>
+
+        <details id="hom-reliability" class="mt-4"
+                 ontoggle="if(this.open && _homChart) _homChart.resize();">
+          <summary class="text-xs text-slate-400 hover:text-slate-200">Flow reliability &amp; feature count</summary>
+          <canvas id="hom-chart" height="150" class="mt-2"></canvas>
+        </details>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Col resize handle 1↔2 -->
+  <div class="col-handle" id="col-handle-12"></div>
+
+  <!-- Col 2 (27%): all vehicles ─────────────────────────────── -->
+  <div id="col2" class="flex flex-col shrink-0 min-w-0 overflow-hidden" style="width:27%;min-width:300px">
+    <div class="flex items-center gap-x-3 gap-y-1 flex-wrap px-4 py-2 bg-[#161b27] border-b border-[#2a2f45] text-xs shrink-0 overflow-hidden">
+      <span class="text-slate-400 font-semibold">Vehicles</span>
+      <button onclick="setFilter('all')"     id="f-all"     class="filter-btn px-2 py-0.5 rounded bg-indigo-600 text-white">All</button>
+      <button onclick="setFilter('moving')"  id="f-moving"  class="filter-btn px-2 py-0.5 rounded bg-slate-700 text-slate-300">Moving</button>
+      <button onclick="setFilter('flagged')" id="f-flagged" class="filter-btn px-2 py-0.5 rounded bg-slate-700 text-slate-300">Flagged</button>
+      <span class="ml-auto text-slate-500">Sort:</span>
+      <select id="sort-sel" onchange="renderTable()"
+        class="bg-[#1e2130] border border-[#3a4060] rounded px-1 py-0.5 text-slate-200 text-xs">
+        <option value="time">Start time</option>
+        <option value="speed">Speed</option>
+        <option value="length">Track length</option>
+      </select>
+    </div>
+    <div id="veh-header" class="px-4 py-1.5 text-xs text-slate-500 border-b border-[#2a2f45] shrink-0"
+         style="display:grid;grid-template-columns:var(--veh-grid,42px minmax(50px,1fr) 56px 28px 32px 18px 38px 38px);gap:0.4rem"></div>
+    <div id="track-table" class="flex-1 overflow-y-auto divide-y divide-[#1e2130]"></div>
+  </div>
+
+  <!-- Col resize handle 2↔3 -->
+  <div class="col-handle" id="col-handle-23"></div>
+
+  <!-- Col 3 (flex-1 ≈ 31%): detail / lane analytics ────────── -->
+  <div id="detail-panel" class="flex flex-col flex-1 overflow-hidden" style="min-width:280px">
+    <!-- Tab bar -->
+    <div class="flex items-center bg-[#161b27] border-b border-[#2a2f45] shrink-0">
+      <button id="col3-tab-detail" onclick="switchCol3Tab('detail')"
+        class="px-4 py-2 text-xs tab-active">Detail</button>
+      <button id="col3-tab-lanes" onclick="switchCol3Tab('lanes')"
+        class="px-4 py-2 text-xs tab-inactive">Lanes</button>
+      <div class="flex-1"></div>
+      <!-- Lane controls (shown only in lanes tab) -->
+      <div id="lane-controls" class="hidden flex items-center gap-2 pr-3 text-xs text-slate-400">
+        <span>Lanes:</span>
+        <div class="flex gap-0.5">
+          <button onclick="setNumLanes(1)" id="ln-1" class="lane-n-btn px-1.5 py-0.5 rounded bg-slate-700 text-slate-300">1</button>
+          <button onclick="setNumLanes(2)" id="ln-2" class="lane-n-btn px-1.5 py-0.5 rounded bg-indigo-600 text-white">2</button>
+          <button onclick="setNumLanes(3)" id="ln-3" class="lane-n-btn px-1.5 py-0.5 rounded bg-slate-700 text-slate-300">3</button>
+          <button onclick="setNumLanes(4)" id="ln-4" class="lane-n-btn px-1.5 py-0.5 rounded bg-slate-700 text-slate-300">4</button>
+        </div>
+        <span class="ml-1">Split:</span>
+        <select id="lane-axis-sel" onchange="renderLanes()"
+          class="bg-[#1e2130] border border-[#3a4060] rounded px-1 py-0.5 text-slate-200 text-xs">
+          <option value="auto">Auto</option>
+          <option value="x">by X</option>
+          <option value="y">by Y</option>
+        </select>
+      </div>
+      <!-- Detail close button -->
+      <button id="dp-close" onclick="closeDetail()"
+        class="hidden pr-3 text-slate-400 hover:text-slate-200 leading-none" title="Close"><span data-icon="x" data-icon-cls="w-4 h-4"></span></button>
+    </div>
+
+    <!-- ── Detail tab ── -->
+    <div id="col3-detail" class="flex flex-col flex-1 overflow-hidden">
+      <div id="detail-empty" class="flex-1 flex items-center justify-center text-slate-600 text-xs">
+        Select a vehicle to view details
+      </div>
+      <div id="detail-content" class="hidden flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+        <div class="flex gap-3">
+          <div class="w-24 h-20 shrink-0 rounded border border-[#3a4060] bg-slate-900 overflow-hidden flex items-center justify-center">
+            <img id="dp-crop" src="" alt="" class="w-full h-full object-cover hidden">
+            <span id="dp-crop-none" class="text-slate-600 text-[9px] text-center px-1 leading-tight">No preview<br>captured</span>
+          </div>
+          <div id="dp-stats" class="space-y-1 text-slate-300"></div>
+        </div>
+        <div>
+          <p class="text-slate-500 mb-1">Speed over time</p>
+          <canvas id="dp-chart" height="130"></canvas>
+        </div>
+        <div>
+          <p class="text-slate-500 mb-1">Trajectory (world plane)</p>
+          <canvas id="dp-traj" class="w-full bg-[#0f1117] rounded border border-[#2a2f45]"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── Lanes tab ── -->
+    <div id="col3-lanes" class="hidden flex-col flex-1 overflow-hidden">
+      <div id="lane-empty" class="flex-1 flex items-center justify-center text-slate-600 text-xs">
+        No track data yet
+      </div>
+      <div id="lane-content" class="hidden flex-1 overflow-y-auto p-3 space-y-3 text-xs"></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ── Inline vector icons (Feather/Lucide style, single-colour) ────
+// Keeps the UI free of emoji/dingbat glyphs: static elements opt in with a
+// data-icon="name" attribute (populated on load); dynamic markup calls icon().
+const _ICON_PATHS = {
+  play:    '<polygon points="6 3 20 12 6 21 6 3" fill="currentColor" stroke="none"/>',
+  stop:    '<rect x="5" y="5" width="14" height="14" rx="1.5" fill="currentColor" stroke="none"/>',
+  record:  '<circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/>',
+  refresh: '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
+  download:'<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+  x:       '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+  flag:    '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/>',
+  reid:    '<polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+  alert:   '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
+  upload:  '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+  video:   '<polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2" ry="2"/>',
+  dot:     '<circle cx="12" cy="12" r="5" fill="currentColor" stroke="none"/>',
+  chevron: '<polyline points="9 18 15 12 9 6"/>',
+  sun:     '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+  moon:    '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+};
+function icon(name, cls = 'w-3.5 h-3.5') {
+  return `<svg class="inline-block align-[-0.125em] ${cls}" viewBox="0 0 24 24" fill="none" `
+       + `stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" `
+       + `aria-hidden="true">${_ICON_PATHS[name] || ''}</svg>`;
+}
+function _initStaticIcons() {
+  document.querySelectorAll('[data-icon]').forEach(el => {
+    el.innerHTML = icon(el.dataset.icon, el.dataset.iconCls || 'w-3.5 h-3.5');
+  });
+}
+document.addEventListener('DOMContentLoaded', _initStaticIcons);
+
+// ── Light / dark theme ───────────────────────────────────────────
+// CSS handles the default (OS preference) with no flash; an explicit choice is
+// stored in localStorage and applied via body[data-theme]. The button shows the
+// icon of the theme you'd switch *to*.
+function _currentTheme() {
+  const a = document.body.getAttribute('data-theme');
+  if (a) return a;
+  return (window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches) ? 'light' : 'dark';
+}
+function _setThemeIcon() {
+  const ic = document.getElementById('theme-icon');
+  if (ic) ic.innerHTML = icon(_currentTheme() === 'light' ? 'moon' : 'sun', 'w-4 h-4');
+}
+function toggleTheme() {
+  const next = _currentTheme() === 'light' ? 'dark' : 'light';
+  document.body.setAttribute('data-theme', next);
+  try { localStorage.setItem('theme', next); } catch (_) {}
+  _setThemeIcon();
+}
+document.addEventListener('DOMContentLoaded', _setThemeIcon);
+
+// ── State ────────────────────────────────────────────────────────
+let _tracks      = [];
+let _filter      = 'all';
+let _detailId    = null;
+let _speedChart  = null;
+let _homChart    = null;
+let _homTraj     = null;   // drone XY trajectory (scatter+line)
+let _homX        = null;   // X-over-time (below trajectory)
+let _homY        = null;   // Y-over-time (right of trajectory)
+let _homData     = null;   // { T, X, Y } parallel arrays for cursor readout
+let _homCursorIdx = null;
+let _currentMode    = 'recorded';
+let _isRunning      = false;
+let _prevRunning    = false;   // for detecting the running→idle completion edge
+let _suppressDone   = false;   // set on manual stop so the "finished" popup stays quiet
+let _pendingMode    = null;
+let _recordedTracks    = [];
+let _selectedOutput    = null;
+let _allOutputs        = [];
+let _recAnnotatedUrl   = null;
+let _recRawUrl         = null;
+let _runConfig         = null;   // config snapshot saved at run start
+// Chart-stability tracking — avoid re-creating charts when data hasn't changed
+let _speedChartTrackId = null;
+let _speedChartDataLen = 0;
+let _trajDataLen       = 0;
+// Lane analytics
+let _col3Tab    = 'detail';   // 'detail' | 'lanes'
+let _numLanes   = 2;
+
+// ── Live state via Server-Sent Events ───────────────────────────
+// Replaces the old 1-second polling loop. SSE keeps one persistent
+// connection; the server pushes state at 0.5 s cadence with no
+// new HTTP request each tick — eliminating the MJPEG flicker that
+// was caused by periodic new connections competing with the stream.
+
+function setPill(id, active) {
+  document.getElementById(id).className =
+    `w-2 h-2 rounded-full ${active ? 'bg-green-400' : 'bg-slate-600'}`;
+}
+
+function _applyState(d) {
+  updateStats(d.stats, d.running);
+  if (_currentMode !== 'recorded') _tracks = d.tracks || [];
+  renderTable();
+  if (_col3Tab === 'lanes') renderLanes();
+  if (_detailId !== null) refreshDetail(_detailId);
+
+  setPill('pill-mediamtx', d.mediamtx);
+  setPill('pill-stream',   d.stream_active);
+  setPill('pill-pipeline', d.running);
+
+  _isRunning = d.running;
+
+  // ── Analysis progress line (Log mode tracks the <video>; see _wireVideoEvents) ──
+  if (_currentMode === 'video' && d.running && d.stats.total_frames > 0) {
+    _setProgress(d.stats.frame_idx / d.stats.total_frames);
+  } else if (_currentMode !== 'recorded') {
+    _setProgress(null);
+  }
+
+  // ── Analysis-finished popup ──
+  // Fire only on a natural running→idle edge in video mode (manual Stop and
+  // mode-switches set _suppressDone so they don't trigger it).
+  if (_prevRunning && !d.running && _currentMode === 'video' && !_suppressDone) {
+    _showDoneModal();
+  }
+  if (d.running) _suppressDone = false;
+  _prevRunning = d.running;
+
+  const reanalBtn = document.getElementById('reanalyse-btn');
+  if (reanalBtn) {
+    reanalBtn.style.display = (d.last_recording && !d.running) ? '' : 'none';
+  }
+}
+
+// Progress-line helper: frac in [0,1], or null to hide.
+function _setProgress(frac) {
+  const bar = document.getElementById('vid-progress-bar');
+  if (!bar) return;
+  bar.style.width = frac == null ? '0%' : `${Math.max(0, Math.min(1, frac)) * 100}%`;
+}
+
+function _startSSE() {
+  const es = new EventSource('/api/events');
+  es.onmessage = e => { try { _applyState(JSON.parse(e.data)); } catch(_) {} };
+  es.onerror   = () => { es.close(); setTimeout(_startSSE, 3000); };
+}
+_startSSE();
+
+// ── Stats bar ────────────────────────────────────────────────────
+function updateStats(s, running) {
+  document.getElementById('s-frame').textContent  = s.frame_idx ?? '—';
+  document.getElementById('s-tracks').textContent = _tracks.filter(t=>t.live).length;
+  document.getElementById('s-flagged').textContent = s.flagged_count ?? '—';
+  document.getElementById('s-queue').textContent  = s.queue_depth ?? '—';
+  document.getElementById('s-error').textContent  = s.flow_error ?? '—';
+  document.getElementById('s-feat').textContent   = s.feature_count ?? '—';
+
+  const flowEl = document.getElementById('s-flow');
+  flowEl.textContent  = s.flow_reliable ? 'OK' : 'RECAL';
+  flowEl.className    = s.flow_reliable ? 'text-green-400' : 'text-yellow-400';
+
+  const badge = document.getElementById('status-badge');
+  if (running) {
+    badge.textContent  = s.mode === 'live' ? 'LIVE' : 'RUNNING';
+    badge.className    = `px-2 py-0.5 rounded-full text-xs font-semibold ${s.mode==='live' ? 'bg-green-700 text-green-100' : 'bg-indigo-700 text-indigo-100'}`;
+  } else {
+    badge.textContent = 'IDLE';
+    badge.className   = 'px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-700 text-slate-300';
+  }
+  document.getElementById('mode-label').textContent = s.source ? `  ${s.source}` : '';
+}
+
+// ── Vehicle table ────────────────────────────────────────────────
+function setFilter(f) {
+  _filter = f;
+  document.getElementById('f-all').className    = `filter-btn px-2 py-0.5 rounded ${f==='all'     ? 'bg-indigo-600 text-white' : 'bg-slate-700 text-slate-300'}`;
+  document.getElementById('f-moving').className = `filter-btn px-2 py-0.5 rounded ${f==='moving'  ? 'bg-indigo-600 text-white' : 'bg-slate-700 text-slate-300'}`;
+  document.getElementById('f-flagged').className= `filter-btn px-2 py-0.5 rounded ${f==='flagged' ? 'bg-red-700 text-white'    : 'bg-slate-700 text-slate-300'}`;
+  renderTable();
+}
+
+const _ROW_GRID = 'display:grid;grid-template-columns:var(--veh-grid,42px minmax(50px,1fr) 56px 28px 32px 18px 38px 38px);gap:0.4rem';
+
+// ── Resizable vehicle-table columns ──────────────────────────────
+// Header + every row share one grid template, driven by the --veh-grid CSS var
+// on #col2 so a column drag in the header instantly reflows the rows. The
+// 'class' column is flexible (1fr); the rest are fixed px and individually
+// resizable — e.g. widen '#' to fit four- or five-digit track ids.
+const _VEH_COLS = [
+  { key:'id',    label:'#',     w:42, min:30 },
+  { key:'class', label:'Class', w:null, min:50 },          // flexible
+  { key:'speed', label:'Speed', w:56, min:42 },
+  { key:'cf',    label:'Cf',    w:28, min:22, title:'Speed confidence' },
+  { key:'pts',   label:'Pts',   w:32, min:24, title:'Track length (frames)' },
+  { key:'reid',  label:'',      w:18, min:16, icon:'reid', title:'Re-identified' },
+  { key:'first', label:'First', w:38, min:28, title:'First detected — seconds since start' },
+  { key:'last',  label:'Last',  w:38, min:28, title:'Last detected — seconds since start' },
+];
+
+function _vehGridTemplate() {
+  return _VEH_COLS.map(c => c.w == null ? `minmax(${c.min}px,1fr)` : `${c.w}px`).join(' ');
+}
+function _applyVehGrid() {
+  document.getElementById('col2').style.setProperty('--veh-grid', _vehGridTemplate());
+}
+function _renderVehHeader() {
+  const last = _VEH_COLS.length - 1;
+  document.getElementById('veh-header').innerHTML = _VEH_COLS.map((c, i) => {
+    const body  = c.icon ? icon(c.icon, 'w-3 h-3') : c.label;
+    const grip  = (c.w != null && i !== last)
+      ? `<span class="veh-col-handle" data-col="${i}"></span>` : '';
+    return `<div class="relative whitespace-nowrap overflow-hidden" ${c.title ? `title="${c.title}"` : ''}>${body}${grip}</div>`;
+  }).join('');
+}
+function _initVehCols() {
+  try {
+    const saved = JSON.parse(localStorage.getItem('vehColWidths') || 'null');
+    if (saved) _VEH_COLS.forEach(c => { if (saved[c.key] != null && c.w != null) c.w = saved[c.key]; });
+  } catch (_) {}
+  _applyVehGrid();
+  _renderVehHeader();
+}
+(function _wireVehColResize() {
+  let drag = null;
+  document.addEventListener('mousedown', e => {
+    const h = e.target.closest('.veh-col-handle');
+    if (!h) return;
+    e.preventDefault();
+    const i = +h.dataset.col;
+    drag = { i, x0: e.clientX, w0: _VEH_COLS[i].w };
+    h.classList.add('dragging');
+    document.body.style.cursor = 'col-resize';
+  });
+  document.addEventListener('mousemove', e => {
+    if (!drag) return;
+    const c = _VEH_COLS[drag.i];
+    c.w = Math.max(c.min, drag.w0 + (e.clientX - drag.x0));
+    _applyVehGrid();
+  });
+  document.addEventListener('mouseup', () => {
+    if (!drag) return;
+    document.querySelectorAll('.veh-col-handle.dragging').forEach(h => h.classList.remove('dragging'));
+    document.body.style.cursor = '';
+    const widths = {}; _VEH_COLS.forEach(c => { if (c.w != null) widths[c.key] = c.w; });
+    try { localStorage.setItem('vehColWidths', JSON.stringify(widths)); } catch (_) {}
+    drag = null;
+  });
+})();
+_initVehCols();   // markup above this script already exists, so apply immediately
+
+// Seconds since the start of the video / live recording (so a run can be scrubbed
+// to the exact moment a vehicle was first or last seen).
+function _fmtTs(ts) {
+  if (ts == null) return '—';
+  return `${Math.round(ts)}s`;
+}
+
+// Last-seen time: live tracks carry last_timestamp; saved runs fall back to the
+// final entry of the timestamps array.
+function _lastTs(t) {
+  if (t.last_timestamp != null) return t.last_timestamp;
+  if (Array.isArray(t.timestamps) && t.timestamps.length) return t.timestamps[t.timestamps.length - 1];
+  return null;
+}
+const _CF_ABBR  = { high:'hi', medium:'med', low:'lo' };
+
+function _vehicleRow(t) {
+  const speed    = t.avg_speed_kmh ?? t.avg_speed;
+  const speedStr = speed != null
+    ? `${typeof speed === 'number' ? speed.toFixed(1) : speed} km/h`
+    : t.live ? '<span class="text-green-400">live…</span>' : '—';
+  const flagMark  = t.flagged      ? ` <span class="text-red-400" title="Speeding">${icon('flag','w-3 h-3')}</span>` : '';
+  const liveMark  = t.live         ? `<span class="text-green-400" title="Live">${icon('dot','w-2.5 h-2.5')}</span> ` : '';
+  const reidMark  = t.reidentified ? `<span class="text-yellow-400" title="Re-identified">${icon('reid','w-3 h-3')}</span>`
+                                   : '<span class="text-slate-700">—</span>';
+  const cf = _CF_ABBR[t.speed_confidence] ?? '—';
+  return `<div class="px-4 py-2 text-xs row-hover items-center" style="${_ROW_GRID}"
+               onclick="openDetail(${t.track_id})"
+               ondblclick="seekToVehicle(${t.track_id})"
+               title="Click for details · double-click to jump the video to this vehicle's start">
+    <span class="text-slate-400 truncate">#${t.track_id}${flagMark}</span>
+    <span class="truncate">${t.dominant_class}</span>
+    <span>${liveMark}${speedStr}</span>
+    <span class="text-slate-500">${cf}</span>
+    <span class="text-slate-400 tabular-nums">${t.track_length ?? '—'}</span>
+    <span class="text-center">${reidMark}</span>
+    <span class="text-slate-400 tabular-nums">${_fmtTs(t.entry_timestamp)}</span>
+    <span class="text-slate-500 tabular-nums">${_fmtTs(_lastTs(t))}</span>
+  </div>`;
+}
+
+function renderTable() {
+  // A vehicle counts as parked purely on its average speed — even while live — so
+  // stationary cars (whose re-ID can still fragment into many IDs) don't flood the
+  // moving list. Tracks with no average yet (just appeared) are treated as moving.
+  const moving = _tracks.filter(t => !_isParked(t));
+  const parked = _tracks.filter(t =>  _isParked(t));
+
+  let movingRows = [...moving];
+  if (_filter === 'flagged') movingRows = movingRows.filter(t => t.flagged);
+
+  const sort = document.getElementById('sort-sel').value;
+  const sortFn = sort === 'speed'  ? (a,b) => ((b.avg_speed_kmh||b.avg_speed||0) - (a.avg_speed_kmh||a.avg_speed||0))
+               : sort === 'length' ? (a,b) => (b.track_length||0) - (a.track_length||0)
+               :                     (a,b) => (a.entry_timestamp||0) - (b.entry_timestamp||0);  // chronological
+  movingRows.sort(sortFn);
+  parked.sort(sortFn);
+
+  // Parked section only shown under the 'All' filter (hidden for Moving / Flagged)
+  const parkedSection = (_filter === 'all' && parked.length) ? `
+    <details open>
+      <summary class="px-4 py-1.5 text-[10px] text-slate-500 bg-[#161b27] hover:text-slate-300">
+        Parked / slow ≤${_PARKED_KMH} km/h &nbsp;(${parked.length})
+      </summary>
+      <div class="divide-y divide-[#1a1f30] opacity-75">
+        ${parked.map(_vehicleRow).join('')}
+      </div>
+    </details>` : '';
+
+  document.getElementById('track-table').innerHTML =
+    movingRows.map(_vehicleRow).join('') + parkedSection;
+}
+
+// Double-clicking a vehicle jumps the replaying clip to where that vehicle first
+// appeared. Only meaningful in Log mode, where the feed is a seekable <video>;
+// entry_timestamp is already in the video's own time base (seconds from start).
+function seekToVehicle(id) {
+  const t = _tracks.find(x => x.track_id === id);
+  if (!t || t.entry_timestamp == null) return;
+  const v = document.getElementById('feed-video');
+  if (_currentMode !== 'recorded' || v.classList.contains('hidden')) return;
+  try {
+    v.currentTime = Math.max(0, t.entry_timestamp);
+    v.play && v.play().catch(() => {});
+  } catch (_) {}
+}
+
+// ── Detail panel ─────────────────────────────────────────────────
+function openDetail(id) {
+  _detailId = id;
+  if (_col3Tab !== 'detail') switchCol3Tab('detail');
+  refreshDetail(id);
+  document.getElementById('detail-empty').classList.add('hidden');
+  document.getElementById('detail-content').classList.remove('hidden');
+  document.getElementById('dp-close').classList.remove('hidden');
+}
+function closeDetail() {
+  _detailId = null;
+  document.getElementById('detail-empty').classList.remove('hidden');
+  document.getElementById('detail-content').classList.add('hidden');
+  document.getElementById('dp-close').classList.add('hidden');
+  if (_speedChart) { _speedChart.destroy(); _speedChart = null; }
+  _speedChartTrackId = null;
+  _speedChartDataLen = 0;
+  _trajDataLen       = 0;
+}
+// Adaptive display smoothing for the speed chart. The Kalman line can still look
+// jittery on long tracks, so we overlay a centred moving average whose window
+// grows with the point count — none below ~30 points, then scaling up to a cap so
+// long tracks get a calmer curve without over-flattening short ones.
+function _speedSmoothWindow(n) {
+  if (n < 30) return 1;                              // short track: show Kalman line as-is
+  return Math.min(13, 1 + 2 * Math.round(n / 40));   // odd window, capped at 13
+}
+function _movingAvg(arr, win) {
+  if (win <= 1 || arr.length === 0) return arr.slice();
+  const half = (win - 1) / 2, out = new Array(arr.length);
+  for (let i = 0; i < arr.length; i++) {
+    const lo = Math.max(0, i - half), hi = Math.min(arr.length - 1, i + half);
+    let s = 0;
+    for (let j = lo; j <= hi; j++) s += arr[j];
+    out[i] = s / (hi - lo + 1);
+  }
+  return out;
+}
+const _displaySmooth = smooth => _movingAvg(smooth, _speedSmoothWindow(smooth.length));
+
+function refreshDetail(id) {
+  const t = _tracks.find(x => x.track_id === id);
+  if (!t) return;
+
+  const speed = t.avg_speed_kmh ?? t.avg_speed;
+
+  const crop     = document.getElementById('dp-crop');
+  const cropNone = document.getElementById('dp-crop-none');
+  if (t.crop_jpeg_b64) {
+    crop.src = `data:image/jpeg;base64,${t.crop_jpeg_b64}`;
+    crop.classList.remove('hidden');
+    cropNone.classList.add('hidden');
+  } else {
+    crop.src = '';
+    crop.classList.add('hidden');
+    cropNone.classList.remove('hidden');
+  }
+
+  const lastSeen = _lastTs(t);
+  document.getElementById('dp-stats').innerHTML = `
+    <div class="font-semibold text-slate-200 mb-1">
+      #${t.track_id} <span class="font-normal text-slate-400">${t.dominant_class}</span>
+      ${t.flagged ? `<span class="text-red-400 text-xs ml-1 inline-flex items-center gap-0.5">${icon('alert','w-3 h-3')} speeding</span>` : ''}
+      ${t.live    ? `<span class="text-green-400 text-xs ml-1 inline-flex items-center gap-0.5">${icon('dot','w-2.5 h-2.5')} live</span>` : ''}
+    </div>
+    <div><span class="text-slate-500">Speed</span>  <b>${speed != null ? speed+' km/h' : '—'}</b></div>
+    <div><span class="text-slate-500" title="Fastest speed held over a moving 5 s window (or the whole track if shorter) — drives the speed-limit flag">Max sustained</span>  <b class="${t.flagged ? 'text-red-400' : ''}">${t.max_speed_kmh != null ? t.max_speed_kmh+' km/h' : '—'}</b></div>
+    <div><span class="text-slate-500">Confidence</span>  ${t.speed_confidence ?? '—'}</div>
+    <div><span class="text-slate-500">Track length</span>  ${t.track_length} frames</div>
+    <div><span class="text-slate-500">First seen</span>  ${t.entry_timestamp != null ? t.entry_timestamp.toFixed(1) : '—'} s</div>
+    <div><span class="text-slate-500">Last seen</span>  ${lastSeen != null ? lastSeen.toFixed(1) : '—'} s</div>
+    ${t.entry_x_m != null ? `<div><span class="text-slate-500">World pos</span>  (${t.entry_x_m}, ${t.entry_y_m}) m</div>` : ''}
+    ${t.reidentified ? `<div class="text-yellow-400 inline-flex items-center gap-1">${icon('reid','w-3 h-3')} Re-identified</div>` : ''}
+  `;
+
+  const raw       = t.raw_speeds    || [];
+  const smooth    = t.smooth_speeds || [];
+  const labels    = smooth.map((_,i) => i);
+  const positions = t.positions     || [];
+
+  if (!_speedChart || _speedChartTrackId !== id) {
+    // First time for this track — create chart. animation:false prevents the
+    // lines from growing up from the bottom on every poll refresh.
+    if (_speedChart) _speedChart.destroy();
+    _speedChart = new Chart(document.getElementById('dp-chart'), {
+      type: 'line',
+      data: {
+        labels,
+        datasets: [
+          { label:'Raw',      data:raw,                  borderColor:'#475569', borderWidth:1, pointRadius:0, tension:.3 },
+          { label:'Smoothed', data:_displaySmooth(smooth), borderColor:'#6366f1', borderWidth:2, pointRadius:0, tension:.4 },
+        ]
+      },
+      options: {
+        animation: false,
+        responsive: true,
+        // 'index'/intersect:false → the tooltip tracks the nearest x position, so you
+        // don't have to land exactly on the (point-radius-0) line to read a value.
+        interaction: { mode: 'index', intersect: false },
+        hover:       { mode: 'index', intersect: false },
+        plugins: {
+          legend: { labels: { color:'#94a3b8', font:{size:10} } },
+          tooltip: { mode: 'index', intersect: false },
+        },
+        scales: {
+          x: { display: false },
+          y: { ticks:{color:'#64748b',font:{size:9}}, grid:{color:'#1e2130'} }
+        }
+      }
+    });
+    _speedChartTrackId = id;
+    _speedChartDataLen = raw.length;
+    drawWorldMap(id);
+    _trajDataLen = _trajKey();
+  } else {
+    // Same track — only touch the chart/canvas when data actually grew.
+    if (raw.length !== _speedChartDataLen) {
+      _speedChart.data.labels           = labels;
+      _speedChart.data.datasets[0].data = raw;
+      _speedChart.data.datasets[1].data = _displaySmooth(smooth);
+      _speedChart.update('none');
+      _speedChartDataLen = raw.length;
+    }
+    if (_trajKey() !== _trajDataLen) {
+      drawWorldMap(id);
+      _trajDataLen = _trajKey();
+    }
+  }
+}
+
+// Sum of all position counts — used to detect when any track's trajectory grew
+const _trajKey = () => _tracks.reduce((s, t) => s + (t.positions?.length || 0), 0);
+
+function niceGridStep(span) {
+  const raw = span / 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 0.001))));
+  const n   = raw / mag;
+  return n < 1.5 ? mag : n < 3.5 ? 2*mag : n < 7.5 ? 5*mag : 10*mag;
+}
+
+function drawWorldMap(selectedId) {
+  const canvas = document.getElementById('dp-traj');
+
+  // Sync drawing buffer to CSS layout width; height follows a 2:3 aspect ratio
+  const cssW = canvas.clientWidth || canvas.parentElement?.clientWidth || 400;
+  canvas.width  = cssW;
+  canvas.height = Math.round(cssW * 0.65);
+
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const withPos = _tracks.filter(t => t.positions && t.positions.length >= 2);
+  if (!withPos.length) return;
+
+  // World bounds from ALL tracks
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  withPos.forEach(t => t.positions.forEach(p => {
+    if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0];
+    if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1];
+  }));
+
+  const pad = 28;
+  const W   = canvas.width  - pad * 2;
+  const H   = canvas.height - pad * 2;
+
+  // Uniform-scale fit: pick the scale that fills the tighter axis with 15% padding,
+  // then let the other axis show as much as fits — no forced square, no distortion.
+  const dataSpanX = Math.max(maxX - minX, 1);
+  const dataSpanY = Math.max(maxY - minY, 1);
+  const scale     = Math.min(W / (dataSpanX * 1.3), H / (dataSpanY * 1.3)); // px/m
+  const cx        = (minX + maxX) / 2;
+  const cy        = (minY + maxY) / 2;
+  const wX0 = cx - W / 2 / scale, wX1 = cx + W / 2 / scale;
+  const wY0 = cy - H / 2 / scale, wY1 = cy + H / 2 / scale;
+
+  // Canvas transform (flip Y so +Y is "up" on screen)
+  const tx = x => pad + ((x - wX0) / (wX1 - wX0)) * W;
+  const ty = y => pad + (1 - (y - wY0) / (wY1 - wY0)) * H;
+
+  // ── Grid ──────────────────────────────────────────────────────
+  const step = niceGridStep(Math.max(wX1 - wX0, wY1 - wY0));
+  ctx.setLineDash([2, 4]);
+  ctx.lineWidth   = 0.5;
+  ctx.strokeStyle = '#1e2848';
+  ctx.fillStyle   = '#334466';
+  ctx.font        = '8px monospace';
+  ctx.textBaseline = 'top';
+
+  const gx0 = Math.ceil(wX0 / step) * step;
+  const gy0 = Math.ceil(wY0 / step) * step;
+  for (let gx = gx0; gx <= wX1; gx += step) {
+    const sx = tx(gx);
+    ctx.beginPath(); ctx.moveTo(sx, pad); ctx.lineTo(sx, pad + H); ctx.stroke();
+    ctx.fillText(gx.toFixed(0) + 'm', sx + 2, pad + H + 2);
+  }
+  ctx.textBaseline = 'alphabetic';
+  for (let gy = gy0; gy <= wY1; gy += step) {
+    const sy = ty(gy);
+    ctx.beginPath(); ctx.moveTo(pad, sy); ctx.lineTo(pad + W, sy); ctx.stroke();
+    ctx.fillText(gy.toFixed(0) + 'm', 0, sy - 2);
+  }
+  ctx.setLineDash([]);
+
+  // ── All other tracks (faint context) ──────────────────────────
+  withPos.forEach(t => {
+    if (t.track_id === selectedId) return;
+    ctx.strokeStyle = t.flagged ? 'rgba(239,68,68,0.2)' : 'rgba(100,116,139,0.3)';
+    ctx.lineWidth   = 1;
+    ctx.lineJoin    = 'round';
+    ctx.beginPath();
+    t.positions.forEach((p, i) =>
+      i === 0 ? ctx.moveTo(tx(p[0]), ty(p[1])) : ctx.lineTo(tx(p[0]), ty(p[1])));
+    ctx.stroke();
+  });
+
+  // ── Selected track (highlighted) ──────────────────────────────
+  const sel = withPos.find(t => t.track_id === selectedId);
+  if (sel) {
+    ctx.strokeStyle = sel.flagged ? '#ef4444' : '#6366f1';
+    ctx.lineWidth   = 2.5;
+    ctx.lineJoin    = 'round';
+    ctx.beginPath();
+    sel.positions.forEach((p, i) =>
+      i === 0 ? ctx.moveTo(tx(p[0]), ty(p[1])) : ctx.lineTo(tx(p[0]), ty(p[1])));
+    ctx.stroke();
+
+    // Start dot (green) and end dot (red)
+    ctx.fillStyle = '#22c55e';
+    ctx.beginPath();
+    ctx.arc(tx(sel.positions[0][0]), ty(sel.positions[0][1]), 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(tx(sel.positions.at(-1)[0]), ty(sel.positions.at(-1)[1]), 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+// ── Config tab ───────────────────────────────────────────────────
+// Keys shown in the always-visible primary section.
+// Everything else goes into the Advanced collapsible.
+const _PRIMARY_KEYS = new Set([
+  'SPEED_LIMIT_KMH', 'SPEED_LIMIT_MARGIN',
+  'FRAME_SKIP', 'GRID_ENABLED', 'DRONE_ALTITUDE_M', 'CAMERA_DFOV_DEG',
+]);
+
+// Fields whose raw value is a 0–1 fraction but should be shown as a percentage.
+const _PCT_KEYS = new Set(['SPEED_LIMIT_MARGIN', 'CONFIDENCE_THRESHOLD', 'IOU_THRESHOLD']);
+
+// Stream / recording settings — rendered in the Stream panel, not the config column.
+const _STREAM_KEYS = new Set(['RTMP_URL', 'RECORD_RAW', 'RECONNECT_ATTEMPTS', 'RECONNECT_DELAY_S', 'QUEUE_MAXSIZE']);
+
+// Pretty, compact label from a config key (SPEED_LIMIT_KMH → "Speed limit kmh").
+function _prettyKey(k) {
+  return k.toLowerCase().replace(/_/g, ' ').replace(/^\w/, c => c.toUpperCase());
+}
+
+// Renders one editable field. Numbers/booleans stay inline with a narrow input;
+// string values (paths, URLs) wrap to a full-width input on the next line.
+function _renderField(f) {
+  const isPct    = _PCT_KEYS.has(f.key);
+  const restart  = f.requires_restart
+    ? '<span class="text-yellow-500 text-[9px] shrink-0" title="Needs restart to take effect">R</span>' : '';
+  const label    = `<label class="text-slate-400 truncate" title="${f.key}">${_prettyKey(f.key)}</label>`;
+  const inputCls = 'bg-[#1e2130] border border-[#3a4060] rounded px-2 py-0.5 text-slate-200 text-xs';
+
+  if (typeof f.value === 'boolean') {
+    return `<div class="flex items-center gap-2">
+      ${label}
+      <input type="checkbox" id="cfg-${f.key}" ${f.value ? 'checked' : ''} class="ml-auto accent-indigo-500">
+      ${restart}
+    </div>`;
+  }
+  if (typeof f.value === 'string') {                       // long values wrap to their own line
+    return `<div class="space-y-0.5">
+      <div class="flex items-center gap-1">${label}${restart}</div>
+      <input type="text" id="cfg-${f.key}" value="${f.value ?? ''}" class="w-full font-mono ${inputCls}">
+    </div>`;
+  }
+  const displayVal = isPct ? (f.value * 100).toFixed(1) : (f.value ?? '');
+  return `<div class="flex items-center gap-2">
+    ${label}
+    <div class="flex items-center gap-1 ml-auto shrink-0">
+      <input type="text" id="cfg-${f.key}" value="${displayVal}" ${isPct ? 'data-pct="1"' : ''}
+        class="w-14 text-right ${inputCls}">
+      ${isPct ? '<span class="text-slate-500 text-[10px]">%</span>' : ''}
+    </div>
+    ${restart}
+  </div>`;
+}
+
+async function loadConfig() {
+  const r = await fetch('/api/config');
+  const fields = await r.json();
+
+  const stream   = fields.filter(f =>  _STREAM_KEYS.has(f.key));
+  const primary  = fields.filter(f =>  _PRIMARY_KEYS.has(f.key) && !_STREAM_KEYS.has(f.key));
+  const advanced = fields.filter(f => !_PRIMARY_KEYS.has(f.key) && !_STREAM_KEYS.has(f.key));
+
+  document.getElementById('config-primary').innerHTML  = primary.map(_renderField).join('');
+  document.getElementById('config-advanced').innerHTML = advanced.map(_renderField).join('');
+  document.getElementById('stream-config').innerHTML   = stream.map(_renderField).join('');
+}
+loadConfig();
+
+async function saveConfig() {
+  const r0 = await fetch('/api/config');
+  const fields = await r0.json();
+  const payload = {};
+  fields.forEach(f => {
+    const el = document.getElementById(`cfg-${f.key}`);
+    if (!el) return;
+    if (typeof f.value === 'boolean') {
+      payload[f.key] = el.checked;
+    } else if (_PCT_KEYS.has(f.key)) {
+      payload[f.key] = parseFloat(el.value) / 100;
+    } else {
+      payload[f.key] = el.value;
+    }
+  });
+  const r = await fetch('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+  const d = await r.json();
+  const msg = document.getElementById('config-msg');
+  const restartKeys = d.requires_restart || [];
+  msg.textContent = `Saved: ${d.applied.join(', ')||'none'}` + (restartKeys.length ? `  |  restart needed for: ${restartKeys.join(', ')}` : '');
+}
+
+// ── Source tab ───────────────────────────────────────────────────
+let _allFiles      = [];
+let _selectedFile  = null;
+
+async function loadSamples() {
+  const r = await fetch('/api/samples');
+  _allFiles = await r.json();
+  filterFiles();
+}
+loadSamples();
+
+function filterFiles() {
+  const q   = (document.getElementById('file-search').value || '').toLowerCase();
+  const matches = q ? _allFiles.filter(f => f.toLowerCase().includes(q)) : _allFiles;
+  const el  = document.getElementById('file-list');
+  if (!matches.length) {
+    el.innerHTML = '<p class="px-3 py-2 text-slate-600 text-[11px]">No files found in input/</p>';
+    return;
+  }
+  el.innerHTML = matches.map(f => {
+    const sel = f === _selectedFile;
+    const parts = f.split('/');
+    const name  = parts.pop();
+    const dir   = parts.length ? parts.join('/') + '/' : '';
+    return `<div class="px-3 py-1.5 cursor-pointer flex items-baseline gap-1 ${sel ? 'bg-indigo-900/50 text-indigo-200' : 'text-slate-300 hover:bg-[#1e2130]'}"
+                 data-file="${f.replace(/&/g,'&amp;').replace(/"/g,'&quot;')}"
+                 onclick="selectFile(this.dataset.file)">
+      <span class="truncate">${name}</span>
+      ${dir ? `<span class="text-slate-600 text-[10px] shrink-0">${dir}</span>` : ''}
+    </div>`;
+  }).join('');
+}
+
+function selectFile(f) {
+  _selectedFile = f;
+  document.getElementById('file-custom').value = '';
+  filterFiles();
+}
+
+async function browseFile() {
+  const btn = document.getElementById('browse-btn');
+  const orig = btn.textContent;
+  btn.textContent = '…';
+  btn.disabled = true;
+  try {
+    const r = await fetch('/api/file_dialog');
+    const d = await r.json();
+    if (d.path) {
+      _selectedFile = null;
+      document.getElementById('file-custom').value = d.path;
+      filterFiles();  // clears highlight in list since custom path takes precedence
+    }
+  } catch(_) {}
+  btn.textContent = orig;
+  btn.disabled = false;
+}
+
+// ── Recorded mode ────────────────────────────────────────────────
+async function loadOutputs() {
+  try {
+    const r = await fetch('/api/outputs');
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    _allOutputs = await r.json();
+  } catch (e) {
+    console.error('loadOutputs failed:', e);
+    // Keep any previously loaded data rather than wiping it on transient error
+  }
+  renderOutputList();
+}
+loadOutputs(); // pre-populate so list is ready when user switches to Log mode
+
+function renderOutputList() {
+  const el    = document.getElementById('output-list');
+  const empty = document.getElementById('output-empty');
+  if (!_allOutputs.length) {
+    el.innerHTML = '';
+    empty.classList.remove('hidden');
+    return;
+  }
+  empty.classList.add('hidden');
+  el.innerHTML = _allOutputs.map((run, i) => {
+    const sel = _selectedOutput && _selectedOutput.name === run.name;
+    const isStream = run.source_type === 'stream';
+    const srcBadge = isStream
+      ? `<span class="px-1 rounded text-[9px] bg-green-800 text-green-100 inline-flex items-center gap-1" title="Analysed from a recorded live stream">${icon('video','w-2.5 h-2.5')} Recorded stream</span>`
+      : `<span class="px-1 rounded text-[9px] bg-sky-800 text-sky-100 inline-flex items-center gap-1" title="Analysed from an uploaded video file">${icon('upload','w-2.5 h-2.5')} Uploaded video</span>`;
+    const when = _fmtRunTime(run.created);
+    return `<div class="px-3 py-2 cursor-pointer text-xs ${sel ? 'bg-indigo-900/40 border-l-2 border-indigo-500' : 'hover:bg-[#1e2130]'}"
+         onclick="selectOutput(${i})">
+      <div class="flex items-center gap-2 mb-0.5">
+        ${srcBadge}
+        ${when ? `<span class="text-slate-400 text-[10px]">${when}</span>` : ''}
+      </div>
+      <div class="font-mono text-[10px] text-slate-300 truncate">${run.name}</div>
+      <div class="flex gap-3 mt-0.5 text-slate-500 text-[10px]">
+        <span>${run.tracks_count} tracks</span>
+        <span>${run.size_mb} MB</span>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+// Format a run's ISO timestamp for display; returns '' if missing/invalid.
+function _fmtRunTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d)) return '';
+  return d.toLocaleString([], { year:'numeric', month:'short', day:'numeric',
+                               hour:'2-digit', minute:'2-digit' });
+}
+
+async function selectOutput(idx) {
+  const run = _allOutputs[idx];
+  if (!run) return;
+  _selectedOutput = run;
+  _runConfig      = null;
+  renderOutputList();
+
+  _recAnnotatedUrl = `/media/${run.video}`;
+  _recRawUrl       = run.raw_video ? `/media/${run.raw_video}` : null;
+  setRecView('annotated');
+  document.getElementById('rec-view-toggle').classList.toggle('hidden', !_recRawUrl);
+
+  // Load config snapshot and tracks in parallel
+  const [tracksRes, cfgRes] = await Promise.allSettled([
+    fetch(`/api/outputs/${encodeURIComponent(run.name)}/tracks`),
+    run.has_config ? fetch(`/api/outputs/${encodeURIComponent(run.name)}/config`) : Promise.resolve(null),
+  ]);
+  try {
+    _recordedTracks = await tracksRes.value.json();
+    _tracks = _recordedTracks;
+  } catch (_) { _tracks = []; }
+  try {
+    if (cfgRes.value) _runConfig = await cfgRes.value.json();
+  } catch (_) {}
+
+  _showRunDetail(run, _runConfig);
+  renderTable();
+  renderLanes();
+  closeDetail();
+}
+
+async function reanalyseSelected() {
+  if (!_selectedOutput) return;
+  const btn = document.getElementById('rd-reanalyse-btn');
+  btn.disabled = true; btn.innerHTML = `${icon('refresh')} Starting…`;
+  try {
+    const r = await fetch(`/api/outputs/${encodeURIComponent(_selectedOutput.name)}/reanalyse`, { method: 'POST' });
+    const d = await r.json();
+    if (d.error) { alert(d.error); }
+    else { _doSetMode('video'); }   // watch the re-analysis on the Video page
+  } catch(e) { alert('Request failed'); }
+  btn.disabled = false; btn.innerHTML = `${icon('refresh')} Re-analyse`;
+}
+
+// Re-derive all metrics for the selected run from its saved point data (no video
+// re-analysis), then reload so the panel reflects the updated values. Intended as
+// a migration step after app updates that add or change computed values.
+async function recomputeSelected() {
+  if (!_selectedOutput) return;
+  const name = _selectedOutput.name;
+  const btn  = document.getElementById('rd-recompute-btn');
+  btn.disabled = true; btn.innerHTML = `${icon('refresh')} Working…`;
+  try {
+    const r = await fetch(`/api/outputs/${encodeURIComponent(name)}/recompute`, { method: 'POST' });
+    const d = await r.json();
+    if (d.error) { alert(d.error); }
+    else {
+      // Reload this run's tracks so the table / detail / lanes pick up new values.
+      try {
+        const tr = await fetch(`/api/outputs/${encodeURIComponent(name)}/tracks`);
+        _recordedTracks = await tr.json();
+        _tracks = _recordedTracks;
+        renderTable();
+        renderLanes();
+        if (_detailId !== null) refreshDetail(_detailId);
+      } catch (_) {}
+    }
+  } catch (e) { alert('Recompute failed'); }
+  btn.disabled = false; btn.innerHTML = `${icon('refresh')} Recompute`;
+}
+
+async function deleteSelected() {
+  if (!_selectedOutput) return;
+  if (!confirm(`Delete run "${_selectedOutput.name}"?\nThis cannot be undone.`)) return;
+  try {
+    const r = await fetch(`/api/outputs/${encodeURIComponent(_selectedOutput.name)}`, { method: 'DELETE' });
+    const d = await r.json();
+    if (!d.ok) { alert(d.error || 'Delete failed'); return; }
+  } catch(e) { alert('Request failed'); return; }
+  _selectedOutput = null;
+  _runConfig      = null;
+  _clearRunDetail();
+  await loadOutputs();
+}
+
+function setRecView(view) {
+  const v = document.getElementById('feed-video');
+  v.src = (view === 'raw' && _recRawUrl) ? _recRawUrl : _recAnnotatedUrl;
+  document.getElementById('btn-view-annotated').className =
+    'px-2 py-0.5 text-xs rounded ' + (view === 'raw' ? 'bg-gray-700 text-gray-300' : 'bg-indigo-600 text-white');
+  document.getElementById('btn-view-raw').className =
+    'px-2 py-0.5 text-xs rounded ' + (view === 'raw' ? 'bg-indigo-600 text-white' : 'bg-gray-700 text-gray-300');
+}
+
+// ── Run detail panel (right half of Videos tab) ──────────────────
+const _RUN_CFG_KEYS = [
+  'DRONE_ALTITUDE_M', 'CAMERA_DFOV_DEG', 'CAMERA_TILT_DEG',
+  'SPEED_LIMIT_KMH', 'SPEED_LIMIT_MARGIN', 'CONFIDENCE_THRESHOLD',
+  'FRAME_SKIP', 'MODEL_PATH',
+];
+
+function _renderRunCfgFields(targetEl, cfg) {
+  if (cfg) {
+    targetEl.innerHTML = _RUN_CFG_KEYS.filter(k => cfg[k] != null).map(k => {
+      const raw    = cfg[k];
+      const isPct  = _PCT_KEYS.has(k);
+      const display = typeof raw === 'boolean' ? (raw ? 'on' : 'off')
+                    : isPct ? (raw * 100).toFixed(1) + '%'
+                    : typeof raw === 'number' ? (Number.isInteger(raw) ? raw : raw.toFixed(2))
+                    : raw;
+      const label = k.replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+      return `<div class="flex items-center justify-between gap-2">
+        <span class="text-slate-500 text-[10px] truncate" title="${k}">${label}</span>
+        <span class="text-slate-200 text-[10px] font-mono shrink-0">${display}</span>
+      </div>`;
+    }).join('');
+  } else {
+    targetEl.innerHTML = '<p class="text-slate-600 text-[10px]">No config snapshot saved with this run.</p>';
+  }
+}
+
+function _showRunDetail(run, cfg) {
+  document.getElementById('run-detail-empty').classList.add('hidden');
+  document.getElementById('run-detail-panel').classList.remove('hidden');
+
+  // Badges + timestamp
+  const isStream = run.source_type === 'stream';
+  const srcBadge = isStream
+    ? `<span class="px-1.5 rounded text-[9px] bg-green-800 text-green-100 inline-flex items-center gap-1">${icon('video','w-2.5 h-2.5')} Stream</span>`
+    : `<span class="px-1.5 rounded text-[9px] bg-sky-800 text-sky-100 inline-flex items-center gap-1">${icon('upload','w-2.5 h-2.5')} Uploaded</span>`;
+  const when = _fmtRunTime(run.created);
+  document.getElementById('rd-badges').innerHTML =
+    `${srcBadge}${when ? `<span class="text-slate-400 text-[10px]">${when}</span>` : ''}
+     <span class="text-slate-500 text-[10px]">${run.tracks_count} tracks · ${run.size_mb} MB</span>`;
+  document.getElementById('rd-name').textContent = run.name;
+
+  // Config fields — both in the run detail panel (left) and the config column (right)
+  _renderRunCfgFields(document.getElementById('rd-cfg-fields'), cfg);
+  _renderRunCfgFields(document.getElementById('run-cfg-col'), cfg);
+
+  // Show run actions in config column, hide empty state
+  document.getElementById('config-run-empty').classList.add('hidden');
+  document.getElementById('run-actions').classList.remove('hidden');
+}
+
+function _clearRunDetail() {
+  document.getElementById('run-detail-empty').classList.remove('hidden');
+  document.getElementById('run-detail-panel').classList.add('hidden');
+  // Reset config column run section
+  document.getElementById('run-cfg-col').innerHTML = '';
+  document.getElementById('config-run-empty').classList.remove('hidden');
+  document.getElementById('run-actions').classList.add('hidden');
+}
+
+// (RTMP URL display is populated in loadConfig)
+
+const _modeLabel = { video:'Video analysis', recorded:'Log', live:'Live stream' };
+
+function setMode(mode) {
+  if (mode === _currentMode) return;
+  // Only show stop-modal when leaving an active analysis/stream (not recorded playback)
+  if (_isRunning && _currentMode !== 'recorded') {
+    _pendingMode = mode;
+    document.getElementById('switch-modal-msg').textContent =
+      `${_modeLabel[_currentMode] || _currentMode} is active. `
+      + `Switching to ${_modeLabel[mode] || mode} will stop it immediately.`;
+    document.getElementById('switch-modal').style.display = 'flex';
+    return;
+  }
+  _doSetMode(mode);
+}
+
+// Label for the "Source" tab depends on what that panel shows in each mode.
+function _doSetMode(mode) {
+  _currentMode = mode;
+  _setProgress(null);   // clear the progress line; video/analysis events repopulate it
+
+  // Source panels (left column of the Setup tab)
+  document.getElementById('src-video').classList.toggle('hidden',    mode !== 'video');
+  document.getElementById('src-recorded').classList.toggle('hidden', mode !== 'recorded');
+  document.getElementById('src-live').classList.toggle('hidden',     mode !== 'live');
+
+  // Header toggle buttons
+  const on  = 'px-3 py-1 rounded text-xs bg-indigo-600 text-white';
+  const off = 'px-3 py-1 rounded text-xs text-slate-400 hover:text-slate-200';
+  document.getElementById('hdr-video').className    = mode === 'video'    ? on : off;
+  document.getElementById('hdr-recorded').className = mode === 'recorded' ? on : off;
+  document.getElementById('hdr-live').className     = mode === 'live'     ? on : off;
+
+  // Live-only pills and REC button
+  document.getElementById('pills-live').style.display = mode === 'live' ? 'flex' : 'none';
+  document.getElementById('rec-btn').style.display    = mode === 'live' ? ''     : 'none';
+  // Homography Reset is a live-stream control only (re-baseline after moving the drone)
+  document.getElementById('hom-reset-btn').style.display = mode === 'live' ? '' : 'none';
+
+  // Start button not applicable in recorded mode
+  document.getElementById('hdr-start-btn').style.display = mode === 'recorded' ? 'none' : '';
+
+  // Log (recorded) mode never runs a live pipeline — re-analysis hands off to the
+  // Video page — so the pipeline pill, status badge and Stop button are hidden here.
+  const recorded = mode === 'recorded';
+  document.getElementById('pills-pipeline').style.display = recorded ? 'none' : 'flex';
+  document.getElementById('status-badge').style.display   = recorded ? 'none' : '';
+  document.getElementById('hdr-stop-btn').style.display   = recorded ? 'none' : '';
+
+  // Config column: editable config in Video/Live, run config in Log
+  document.getElementById('config-edit-section').classList.toggle('hidden', mode === 'recorded');
+  document.getElementById('config-run-section').classList.toggle('hidden', mode !== 'recorded');
+
+  // Raw/annotated toggle only relevant in recorded mode
+  if (mode !== 'recorded') {
+    document.getElementById('rec-view-toggle').classList.add('hidden');
+  }
+
+  // Video player: MJPEG stream vs HTML5 playback
+  const feedImg   = document.getElementById('feed');
+  const feedVideo = document.getElementById('feed-video');
+  if (mode === 'recorded') {
+    feedImg.classList.add('hidden');
+    feedVideo.classList.remove('hidden');
+    loadOutputs();
+  } else {
+    feedVideo.pause();
+    feedVideo.src = '';
+    feedVideo.classList.add('hidden');
+    feedImg.classList.remove('hidden');
+    _recordedTracks = [];
+    _selectedOutput = null;
+    _runConfig      = null;
+    _clearRunDetail();
+  }
+
+  switchTab('setup');
+}
+_doSetMode('recorded');
+
+function closeSwitchModal() {
+  document.getElementById('switch-modal').style.display = 'none';
+  _pendingMode = null;
+}
+
+async function confirmModeSwitch() {
+  const mode = _pendingMode;
+  closeSwitchModal();
+  await stopPipeline();
+  _doSetMode(mode);
+}
+
+async function startVideo() {
+  const custom = document.getElementById('file-custom').value.trim();
+  const source = custom || _selectedFile;
+  if (!source) { alert('Select or enter a video first.'); return; }
+  await fetch('/api/control', { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action:'start', mode:'video', source}) });
+}
+
+async function startLive() {
+  // URL is taken from config (RTMP_URL); edit it in Config → Advanced if needed
+  await fetch('/api/control', { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action:'start', mode:'live', source:''}) });
+}
+
+function startFromHeader() {
+  if (_currentMode === 'live')  startLive();
+  else if (_currentMode === 'video') startVideo();
+  // 'recorded' mode has no start action
+}
+
+async function stopPipeline() {
+  _suppressDone = true;   // a deliberate stop is not an "analysis finished" event
+  await fetch('/api/control', { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action:'stop'}) });
+}
+
+async function toggleRecord() {
+  const r = await fetch('/api/control', { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({action:'toggle_record'}) });
+  const d = await r.json();
+  const btn = document.getElementById('rec-btn');
+  btn.className = `px-3 py-1 rounded text-xs inline-flex items-center gap-1 ${d.recording ? 'bg-red-700 text-white' : 'bg-slate-700 text-slate-200'}`;
+  btn.innerHTML = d.recording ? `${icon('stop')} STOP REC` : `${icon('record','w-3 h-3 text-red-500')} REC`;
+}
+
+async function reanalyse() {
+  const btn = document.getElementById('reanalyse-btn');
+  btn.disabled = true;
+  btn.innerHTML = `${icon('refresh')} Starting…`;
+  try {
+    const r = await fetch('/api/reanalyse', { method:'POST' });
+    const d = await r.json();
+    if (d.error) { alert(d.error); btn.disabled = false; btn.innerHTML = `${icon('refresh')} Re-analyse`; }
+  } catch(e) { btn.disabled = false; btn.innerHTML = `${icon('refresh')} Re-analyse`; }
+}
+
+// ── Homography log tab ────────────────────────────────────────────
+
+// Fixed axis sizes so the three charts' plot areas line up edge-to-edge,
+// making the linked crosshair visually continuous across them.
+const _HOM_AXW = 42, _HOM_AXH = 22;
+const _homPinLeft   = { afterFit(s){ s.width  = _HOM_AXW; } };
+const _homPinBottom = { afterFit(s){ s.height = _HOM_AXH; } };
+
+// Draws a cursor on one chart at point `idx`. mode: 'traj' = crosshair,
+// 'vx' = vertical line (X-over-time), 'hy' = horizontal line (Y-over-time).
+function _homDrawCursor(chart, idx, colour) {
+  if (idx == null) return;
+  const el = chart.getDatasetMeta(0).data[idx];
+  if (!el) return;
+  const { ctx, chartArea } = chart, mode = chart.$curMode;
+  ctx.save();
+  ctx.strokeStyle = colour;
+  ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  if (mode === 'traj' || mode === 'vx') { ctx.moveTo(el.x, chartArea.top); ctx.lineTo(el.x, chartArea.bottom); }
+  if (mode === 'traj' || mode === 'hy') { ctx.moveTo(chartArea.left, el.y); ctx.lineTo(chartArea.right, el.y); }
+  ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = colour;
+  ctx.beginPath(); ctx.arc(el.x, el.y, 3.5, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+// Two linked cursors: pink follows the replaying video's time; indigo follows
+// the mouse. Both are drawn over every marginal chart so they stay in sync.
+const _homCursorPlugin = {
+  id: 'homCursor',
+  afterDatasetsDraw(chart) {
+    _homDrawCursor(chart, chart.$playIdx, 'rgba(244,114,182,0.95)');   // playback
+    _homDrawCursor(chart, chart.$curIdx,  'rgba(129,140,248,0.85)');   // hover
+  }
+};
+
+function _homSetCursor(idx) {
+  if (idx === _homCursorIdx) return;
+  _homCursorIdx = idx;
+  [_homTraj, _homX, _homY].forEach(c => { if (c) { c.$curIdx = idx; c.draw(); } });
+  const out = document.getElementById('hom-readout');
+  if (idx == null || !_homData) { out.innerHTML = '<span class="text-slate-600">hover the<br>track</span>'; return; }
+  out.innerHTML = `t = ${_homData.T[idx].toFixed(1)} s<br>x = ${_homData.X[idx].toFixed(1)} m<br>y = ${_homData.Y[idx].toFixed(1)} m`;
+}
+
+// Playback cursor — driven by the replaying video's currentTime, independent
+// of the mouse hover cursor.
+let _homPlayIdx = null;
+function _homSetPlayCursor(idx) {
+  if (idx === _homPlayIdx) return;
+  _homPlayIdx = idx;
+  [_homTraj, _homX, _homY].forEach(c => { if (c) { c.$playIdx = idx; c.draw(); } });
+}
+
+// Map an absolute video time (s) to the nearest logged-frame index. The track's
+// time axis (_homData.T) is zero-based to the run start, matching the video.
+function _homTimeToIdx(t) {
+  if (!_homData || !_homData.T.length) return null;
+  const T = _homData.T;
+  let best = 0, bestD = Infinity;
+  for (let i = 0; i < T.length; i++) {
+    const d = Math.abs(T[i] - t);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
+}
+
+// Shared hover handler — resolves the nearest point's index and syncs all charts.
+function _homOnHover(evt, els) {
+  _homSetCursor(els.length ? els[0].index : null);
+}
+
+// Chart.js onHover doesn't fire once the pointer leaves the canvas, so the
+// crosshair would otherwise stick at its last spot. Clear it on mouseleave.
+(function _wireHomHoverClear() {
+  ['hom-traj', 'hom-x', 'hom-y'].forEach(id => {
+    const c = document.getElementById(id);
+    if (c) c.addEventListener('mouseleave', () => _homSetCursor(null));
+  });
+})();
+const _homHoverOpts = { mode: 'nearest', intersect: false, axis: 'xy' };
+
+// Live-only: tell the pipeline to re-baseline the homography from the current
+// frame (after the drone is repositioned). The flow thread picks this up on its
+// next frame; the ground track restarts from the new reference.
+async function resetHomography() {
+  const msg = document.getElementById('hom-msg');
+  try {
+    const r = await fetch('/api/control', { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ action:'reset_homography' }) });
+    const d = await r.json().catch(() => ({}));
+    if (msg) msg.textContent = d.ok ? 'Homography re-baselined from the current frame.' : (d.error || 'Reset failed');
+  } catch (_) { if (msg) msg.textContent = 'Reset request failed'; }
+}
+
+async function loadHomLog() {
+  const msg = document.getElementById('hom-msg');
+  // In Log mode prefer the selected run's own log; otherwise the live/current run.
+  const url = (_currentMode === 'recorded' && _selectedOutput)
+    ? `/api/outputs/${encodeURIComponent(_selectedOutput.name)}/homography`
+    : '/api/homography_log';
+  let entries = [];
+  try { entries = await (await fetch(url)).json(); } catch (_) {}
+
+  if (!entries.length) { msg.textContent = 'No homography log for this run.'; _homClear(); return; }
+
+  // Drone ground track: keep only frames with a valid ground projection, then
+  // zero-base to the start so the path begins at the origin.
+  let pts = entries.filter(e => e.x != null && e.y != null);
+  if (pts.length > 1500) {                       // downsample dense logs for snappy hover
+    const stride = Math.ceil(pts.length / 1500);
+    pts = pts.filter((_, i) => i % stride === 0);
+  }
+  msg.textContent = `${entries.length} frames · ${pts.length} plotted`;
+
+  if (!pts.length) { _homClear(); _renderHomReliability(entries); return; }
+  const t0 = pts[0].ts, x0 = pts[0].x, y0 = pts[0].y;
+  const T = pts.map(e => e.ts - t0);
+  const X = pts.map(e => e.x - x0);
+  const Y = pts.map(e => e.y - y0);
+  _homData = { T, X, Y };
+
+  // Shared, slightly padded ranges so the marginal charts align with the scatter.
+  const pad = (lo, hi) => { const m = (hi - lo) * 0.08 || 1; return [lo - m, hi + m]; };
+  const [xmin, xmax] = pad(Math.min(...X), Math.max(...X));
+  const [ymin, ymax] = pad(Math.min(...Y), Math.max(...Y));
+  const tmax = Math.max(...T) || 1;
+
+  const tickCol = '#64748b', gridCol = '#1e2130';
+  // type:'linear' is essential — a Chart.js line dataset defaults its x-axis to
+  // 'category', which would collapse every X value onto the first category slot
+  // (the bug where all X points stacked at 0 on the bottom chart).
+  const baseScaleX = { type:'linear', min:xmin, max:xmax, ticks:{color:tickCol,font:{size:8}}, grid:{color:gridCol} };
+  const baseScaleY = { type:'linear', min:ymin, max:ymax, ticks:{color:tickCol,font:{size:8}}, grid:{color:gridCol} };
+
+  [_homTraj, _homX, _homY].forEach(c => c && c.destroy());
+  _homPlayIdx = null;   // new chart objects start with no playback cursor
+
+  // ── Main: XY trajectory (path + start/end markers) ──
+  _homTraj = new Chart(document.getElementById('hom-traj'), {
+    type: 'scatter',
+    data: { datasets: [{
+      data: X.map((x, i) => ({ x, y: Y[i] })),
+      showLine: true, borderColor:'#6366f1', borderWidth:1.5,
+      pointRadius: 0, tension: 0,
+    }]},
+    options: {
+      responsive:true, maintainAspectRatio:false, animation:false,
+      layout:{ padding:{ top:6, right:8 } },
+      onHover:_homOnHover, interaction:_homHoverOpts,
+      plugins:{ legend:{display:false}, tooltip:{enabled:false} },
+      scales:{
+        x:{ ...baseScaleX, position:'bottom', afterFit:_homPinBottom.afterFit,
+            title:{display:true,text:'X (m)',color:tickCol,font:{size:8}} },
+        y:{ ...baseScaleY, position:'left', afterFit:_homPinLeft.afterFit,
+            title:{display:true,text:'Y (m)',color:tickCol,font:{size:8}} },
+      }
+    },
+    plugins:[_homCursorPlugin],
+  });
+  _homTraj.$curMode = 'traj';
+
+  // ── Right: Y over time (Y shared vertically with trajectory) ──
+  _homY = new Chart(document.getElementById('hom-y'), {
+    type:'line',
+    data:{ datasets:[{ data: T.map((t,i)=>({x:t, y:Y[i]})),
+      borderColor:'#22c55e', borderWidth:1.25, pointRadius:0, tension:0 }]},
+    options:{
+      responsive:true, maintainAspectRatio:false, animation:false,
+      layout:{ padding:{ top:6, right:6 } },
+      onHover:_homOnHover, interaction:_homHoverOpts,
+      plugins:{ legend:{display:false}, tooltip:{enabled:false} },
+      scales:{
+        x:{ type:'linear', min:0, max:tmax, ticks:{color:tickCol,font:{size:8}}, grid:{color:gridCol},
+            afterFit:_homPinBottom.afterFit, title:{display:true,text:'t (s)',color:tickCol,font:{size:8}} },
+        y:{ ...baseScaleY, position:'left', afterFit:_homPinLeft.afterFit },
+      }
+    },
+    plugins:[_homCursorPlugin],
+  });
+  _homY.$curMode = 'hy';
+
+  // ── Below: X over time (X shared horizontally with trajectory; time on Y, flowing down) ──
+  _homX = new Chart(document.getElementById('hom-x'), {
+    type:'line',
+    data:{ datasets:[{ data: X.map((x,i)=>({x:x, y:T[i]})),
+      borderColor:'#f59e0b', borderWidth:1.25, pointRadius:0, tension:0 }]},
+    options:{
+      responsive:true, maintainAspectRatio:false, animation:false,
+      layout:{ padding:{ top:6, right:8 } },
+      onHover:_homOnHover, interaction:_homHoverOpts,
+      plugins:{ legend:{display:false}, tooltip:{enabled:false} },
+      scales:{
+        x:{ ...baseScaleX, position:'bottom', afterFit:_homPinBottom.afterFit,
+            title:{display:true,text:'X (m)',color:tickCol,font:{size:8}} },
+        y:{ type:'linear', min:0, max:tmax, reverse:true, ticks:{color:tickCol,font:{size:8}}, grid:{color:gridCol},
+            afterFit:_homPinLeft.afterFit, title:{display:true,text:'t (s)',color:tickCol,font:{size:8}} },
+      }
+    },
+    plugins:[_homCursorPlugin],
+  });
+  _homX.$curMode = 'vx';
+
+  _homSetCursor(null);
+  // If a recorded clip is already scrubbed to some time, place the playback cursor.
+  if (_currentMode === 'recorded') {
+    const v = document.getElementById('feed-video');
+    if (v && !isNaN(v.currentTime)) _homSetPlayCursor(_homTimeToIdx(v.currentTime));
+  }
+  _renderHomReliability(entries);
+}
+
+function _homClear() {
+  [_homTraj, _homX, _homY].forEach(c => c && c.destroy());
+  _homTraj = _homX = _homY = null;
+  _homData = null; _homCursorIdx = null; _homPlayIdx = null;
+  const out = document.getElementById('hom-readout');
+  if (out) out.innerHTML = '';
+}
+
+function _renderHomReliability(entries) {
+  const labels     = entries.map(e => e.ts.toFixed(1));
+  const errors     = entries.map(e => e.mean_error);
+  const features   = entries.map(e => e.feature_count);
+  const unreliable = entries.map(e => e.reliable ? null : e.mean_error);
+
+  if (_homChart) _homChart.destroy();
+  _homChart = new Chart(document.getElementById('hom-chart'), {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Mean error (px)', data: errors,     borderColor:'#6366f1', borderWidth:1.5, pointRadius:0, tension:.2, yAxisID:'y' },
+        { label: 'Unreliable',      data: unreliable, borderColor:'#ef4444', borderWidth:0,   pointRadius:3, showLine:false, yAxisID:'y' },
+        { label: 'Features',        data: features,   borderColor:'#22c55e', borderWidth:1,   pointRadius:0, tension:.2, yAxisID:'y2' },
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: true,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend:  { labels:{color:'#94a3b8',font:{size:10}} },
+        tooltip: { mode: 'index', intersect: false },
+      },
+      scales: {
+        x:  { display:false },
+        y:  { position:'left',  ticks:{color:'#64748b',font:{size:9}}, grid:{color:'#1e2130'}, title:{display:true,text:'error px',color:'#64748b',font:{size:9}} },
+        y2: { position:'right', ticks:{color:'#64748b',font:{size:9}}, grid:{display:false},   title:{display:true,text:'features', color:'#64748b',font:{size:9}} },
+      }
+    }
+  });
+}
+
+// ── Col3 tab switcher (Detail / Lanes) ────────────────────────────
+function switchCol3Tab(tab) {
+  _col3Tab = tab;
+  const onCls  = 'px-4 py-2 text-xs tab-active';
+  const offCls = 'px-4 py-2 text-xs tab-inactive';
+  document.getElementById('col3-tab-detail').className = tab === 'detail' ? onCls : offCls;
+  document.getElementById('col3-tab-lanes').className  = tab === 'lanes'  ? onCls : offCls;
+  document.getElementById('col3-detail').classList.toggle('hidden', tab !== 'detail');
+  document.getElementById('col3-lanes').classList.toggle('hidden',  tab !== 'lanes');
+  document.getElementById('lane-controls').classList.toggle('hidden', tab !== 'lanes');
+  document.getElementById('dp-close').classList.toggle('hidden', tab !== 'detail' || !_detailId);
+  if (tab === 'lanes') renderLanes();
+}
+
+// ── Lane analytics ────────────────────────────────────────────────
+const _PARKED_KMH = 10;   // vehicles averaging below this are considered parked
+
+// Parked = has a known average speed below the threshold (applies even to live
+// tracks). A null average (just appeared) is NOT parked, so new cars stay visible.
+function _isParked(t) {
+  const avg = t.avg_speed_kmh ?? t.avg_speed;
+  return avg != null && avg < _PARKED_KMH;
+}
+
+function setNumLanes(n) {
+  _numLanes = n;
+  [1,2,3,4].forEach(i => {
+    const btn = document.getElementById(`ln-${i}`);
+    btn.className = 'lane-n-btn px-1.5 py-0.5 rounded ' +
+      (i === n ? 'bg-indigo-600 text-white' : 'bg-slate-700 text-slate-300');
+  });
+  renderLanes();
+}
+
+function _detectLaneAxis(tracks) {
+  let dx = 0, dy = 0;
+  tracks.forEach(t => {
+    if (!t.positions || t.positions.length < 2) return;
+    const first = t.positions[0], last = t.positions[t.positions.length - 1];
+    dx += Math.abs(last[0] - first[0]);
+    dy += Math.abs(last[1] - first[1]);
+  });
+  return dx >= dy ? 'y' : 'x';   // lanes are perpendicular to dominant movement
+}
+
+function _trackLanePos(track, axisIdx) {
+  const vals = track.positions.map(p => p[axisIdx]).sort((a, b) => a - b);
+  return vals[Math.floor(vals.length / 2)];
+}
+
+// Returns {angleDeg, hasDirection} — average heading in world coords (0° = +X, CCW)
+function _meanHeading(tracks) {
+  let sx = 0, sy = 0, count = 0;
+  tracks.forEach(t => {
+    if (!t.positions || t.positions.length < 2) return;
+    const first = t.positions[0], last = t.positions[t.positions.length - 1];
+    const dx = last[0] - first[0], dy = last[1] - first[1];
+    if (Math.hypot(dx, dy) < 0.1) return;   // nearly stationary, ignore
+    sx += dx; sy += dy; count++;
+  });
+  if (!count) return { angleDeg: 0, hasDirection: false };
+  return { angleDeg: Math.atan2(sy, sx) * 180 / Math.PI, hasDirection: true };
+}
+
+// SVG compass rose: 52px circle with arrow and altitude/tilt annotation
+function _compassSvg(tracks, cfg) {
+  const { angleDeg, hasDirection } = _meanHeading(tracks);
+  const r = 18, cx = 26, cy = 26;
+  const rad = angleDeg * Math.PI / 180;
+  const tipX = cx + r * Math.cos(rad),      tipY = cy - r * Math.sin(rad);
+  const tailX = cx - 9 * Math.cos(rad),     tailY = cy + 9 * Math.sin(rad);
+  // arrowhead perpendicular points
+  const pw = 3.5;
+  const px1 = tipX + pw * Math.sin(rad),    py1 = tipY + pw * Math.cos(rad);
+  const px2 = tipX - pw * Math.sin(rad),    py2 = tipY - pw * Math.cos(rad);
+
+  const arrowSvg = hasDirection ? `
+    <line x1="${tailX.toFixed(1)}" y1="${tailY.toFixed(1)}" x2="${tipX.toFixed(1)}" y2="${tipY.toFixed(1)}"
+      stroke="#6366f1" stroke-width="2" stroke-linecap="round"/>
+    <polygon points="${px1.toFixed(1)},${py1.toFixed(1)} ${px2.toFixed(1)},${py2.toFixed(1)} ${tipX.toFixed(1)},${tipY.toFixed(1)}"
+      fill="#6366f1"/>` : `<text x="${cx}" y="${cy+4}" text-anchor="middle" fill="#475569" font-size="8">—</text>`;
+
+  const cfgNote = cfg
+    ? `<title>h=${cfg.DRONE_ALTITUDE_M}m tilt=${cfg.CAMERA_TILT_DEG}° fov=${cfg.CAMERA_DFOV_DEG ?? cfg.CAMERA_HFOV_DEG}°</title>`
+    : '';
+
+  return `<svg width="52" height="52" viewBox="0 0 52 52" style="flex-shrink:0">${cfgNote}
+    <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1e2848" stroke-width="1.5"/>
+    <text x="${cx}" y="7"    text-anchor="middle" fill="#475569" font-size="7">N</text>
+    <text x="${cx}" y="49"   text-anchor="middle" fill="#475569" font-size="7">S</text>
+    <text x="4"    y="${cy+3}" text-anchor="middle" fill="#475569" font-size="7">W</text>
+    <text x="48"   y="${cy+3}" text-anchor="middle" fill="#475569" font-size="7">E</text>
+    ${arrowSvg}
+  </svg>`;
+}
+
+function computeLaneStats(tracks, numLanes, axis) {
+  const valid = tracks.filter(t => t.positions && t.positions.length >= 2);
+  if (!valid.length) return [];
+
+  const axisIdx      = axis === 'x' ? 0 : 1;
+  const lanePositions = valid.map(t => _trackLanePos(t, axisIdx));
+  const minPos = Math.min(...lanePositions);
+  const maxPos = Math.max(...lanePositions);
+  const span   = maxPos - minPos || 1;
+
+  const lanes = Array.from({length: numLanes}, (_, i) => ({
+    num: i + 1, tracks: [],
+  }));
+  valid.forEach((t, i) => {
+    const idx = Math.min(Math.floor((lanePositions[i] - minPos) / span * numLanes), numLanes - 1);
+    lanes[idx].tracks.push(t);
+  });
+
+  return lanes.map(lane => {
+    const moving = lane.tracks.filter(t => (t.avg_speed_kmh ?? 0) >= _PARKED_KMH);
+    const parked = lane.tracks.filter(t => (t.avg_speed_kmh ?? 0) <  _PARKED_KMH);
+    const count  = lane.tracks.length;
+
+    const mSpeeds = moving.map(t => t.avg_speed_kmh).filter(s => s != null);
+    const avgSpd  = mSpeeds.length ? mSpeeds.reduce((a,b)=>a+b,0)/mSpeeds.length : null;
+    const maxSpd  = mSpeeds.length ? Math.max(...mSpeeds) : null;
+    const flagged = moving.filter(t => t.flagged).length;
+    const conf    = {high:0, medium:0, low:0};
+    moving.forEach(t => { if (t.speed_confidence) conf[t.speed_confidence] = (conf[t.speed_confidence]||0)+1; });
+    const avgLen  = count ? Math.round(lane.tracks.reduce((s,t)=>s+(t.track_length||0),0)/count) : 0;
+
+    const pSpeeds  = parked.map(t=>t.avg_speed_kmh).filter(s=>s!=null);
+    const pAvgSpd  = pSpeeds.length ? pSpeeds.reduce((a,b)=>a+b,0)/pSpeeds.length : null;
+    const pAvgLen  = parked.length ? Math.round(parked.reduce((s,t)=>s+(t.track_length||0),0)/parked.length) : 0;
+
+    return { num:lane.num, count, moving, parked, avgSpd, maxSpd, flagged, conf, avgLen, pAvgSpd, pAvgLen };
+  });
+}
+
+function renderLanes() {
+  const empty   = document.getElementById('lane-empty');
+  const content = document.getElementById('lane-content');
+  // Lane analytics consider moving vehicles only — parked/slow tracks are excluded
+  // entirely so they never skew lane occupancy, averages or the split boundaries.
+  const moving  = _tracks.filter(t => t.positions && t.positions.length >= 2 && !_isParked(t));
+
+  if (!moving.length) {
+    empty.classList.remove('hidden'); content.classList.add('hidden'); return;
+  }
+  empty.classList.add('hidden'); content.classList.remove('hidden');
+
+  const axisRaw = (document.getElementById('lane-axis-sel') || {}).value || 'auto';
+  const axis    = axisRaw === 'auto' ? _detectLaneAxis(moving) : axisRaw;
+  const lanes   = computeLaneStats(moving, _numLanes, axis);
+
+  // Speed limit: prefer saved run config, then live config input
+  const cfg    = _runConfig;
+  const limit  = cfg?.SPEED_LIMIT_KMH ?? (parseFloat(document.getElementById('cfg-SPEED_LIMIT_KMH')?.value) || 50);
+
+  const allSpeeds   = moving.map(t=>t.avg_speed_kmh).filter(s=>s!=null);
+  const overallAvg  = allSpeeds.length ? allSpeeds.reduce((a,b)=>a+b,0)/allSpeeds.length : null;
+  const overallFlag = moving.filter(t=>t.flagged).length;
+
+  const cfgNote = cfg
+    ? `<span class="text-slate-600 ml-2 font-normal" title="Config from this run">h=${cfg.DRONE_ALTITUDE_M}m · tilt=${cfg.CAMERA_TILT_DEG}° · fov=${cfg.CAMERA_DFOV_DEG ?? cfg.CAMERA_HFOV_DEG}°</span>`
+    : '';
+
+  content.innerHTML = `
+    <div class="rounded bg-[#161b27] border border-[#2a2f45] p-3 space-y-2">
+      <div class="flex items-start justify-between gap-2">
+        <div class="space-y-1 flex-1">
+          <p class="font-semibold text-slate-300">Overall${cfgNote}</p>
+          <p class="text-slate-500">
+            <span class="text-slate-300">${moving.length} moving</span>
+            ${overallFlag ? ` &nbsp;·&nbsp; <span class="text-red-400">${overallFlag} speeding</span>` : ''}
+          </p>
+          <div class="grid grid-cols-2 gap-x-4 gap-y-1 text-slate-300 mt-1">
+            <div><span class="text-slate-500">Moving avg</span><br>
+              <b class="${_speedColour(overallAvg, limit)}">${overallAvg!=null?overallAvg.toFixed(1)+' km/h':'—'}</b></div>
+            <div><span class="text-slate-500">Avg frames</span><br>
+              <b class="text-slate-200">${moving.length?Math.round(moving.reduce((s,t)=>s+(t.track_length||0),0)/moving.length):'—'}</b></div>
+          </div>
+        </div>
+        ${_compassSvg(moving, cfg)}
+      </div>
+    </div>
+    ${lanes.map(ln => _laneCard(ln, limit, cfg)).join('')}
+  `;
+}
+
+function _speedColour(spd, limit) {
+  if (spd == null) return 'text-slate-200';
+  if (spd > limit * 1.075) return 'text-red-400';
+  if (spd > limit * 0.9)   return 'text-yellow-400';
+  return 'text-green-400';
+}
+
+function _confBar(conf, count) {
+  if (!count) return '<span class="text-slate-600">—</span>';
+  const pctH = Math.round((conf.high||0)/count*100);
+  const pctM = Math.round((conf.medium||0)/count*100);
+  const pctL = 100 - pctH - pctM;
+  return `
+    <div class="flex gap-1 items-center mt-0.5">
+      <div class="flex h-2 w-full rounded overflow-hidden gap-px">
+        <div class="bg-green-500"  style="width:${pctH}%"></div>
+        <div class="bg-yellow-500" style="width:${pctM}%"></div>
+        <div class="bg-slate-600"  style="width:${pctL}%"></div>
+      </div>
+      <span class="text-slate-500 shrink-0">${pctH}% hi</span>
+    </div>`;
+}
+
+function _laneCard(ln, limit, cfg) {
+  const hasMoving  = ln.moving.length > 0;
+  const flagCls    = ln.flagged ? 'text-red-400' : 'text-slate-500';
+
+  return `
+    <div class="rounded bg-[#161b27] border border-[#2a2f45] p-3 space-y-2">
+      <div class="flex items-start justify-between gap-2">
+        <div class="flex-1">
+          <div class="flex items-baseline gap-2 mb-1">
+            <span class="font-semibold text-slate-200">Lane ${ln.num}</span>
+            <span class="text-slate-500">${ln.moving.length} moving</span>
+          </div>
+          ${hasMoving ? `
+          <div class="grid grid-cols-2 gap-x-4 gap-y-1 text-slate-300">
+            <div><span class="text-slate-500">Avg speed</span><br>
+              <b class="${_speedColour(ln.avgSpd, limit)}">${ln.avgSpd!=null?ln.avgSpd.toFixed(1)+' km/h':'—'}</b></div>
+            <div><span class="text-slate-500">Max speed</span><br>
+              <b class="${_speedColour(ln.maxSpd, limit)}">${ln.maxSpd!=null?ln.maxSpd.toFixed(1)+' km/h':'—'}</b></div>
+            <div><span class="text-slate-500">Speeding</span><br>
+              <b class="${flagCls}">${ln.flagged} <span class="font-normal text-slate-500">(${ln.moving.length?Math.round(ln.flagged/ln.moving.length*100):0}%)</span></b></div>
+            <div><span class="text-slate-500">Avg frames</span><br>
+              <b class="text-slate-200">${ln.avgLen||'—'}</b></div>
+          </div>
+          <div class="mt-1.5"><span class="text-slate-500">Confidence</span>${_confBar(ln.conf, ln.moving.length)}</div>
+          ` : `<p class="text-slate-600 text-[10px]">No moving vehicles in this lane</p>`}
+        </div>
+        ${_compassSvg(ln.moving, cfg)}
+      </div>
+    </div>`;
+}
+
+// ── Resizable panels ──────────────────────────────────────────────
+// Minimum sizes so no panel's contents get crushed when dragging the dividers.
+// col1 must fit the Setup tab's two columns (source + ~208px config); the video
+// pane floor (_MIN_PANE_H) is col1's min width at 16:9 (440 × 9/16 ≈ 248px).
+const _MIN_W1 = 440, _MIN_W2 = 300, _MIN_W3 = 280, _MIN_PANE_H = 248;
+
+(function () {
+  let _drag = null;
+
+  function pxWidth(el)  { return el.getBoundingClientRect().width; }
+  function pxHeight(el) { return el.getBoundingClientRect().height; }
+
+  // Convert any % heights to px before dragging so math stays clean
+  function ensurePx(el, dim) {
+    const cur = el.style[dim];
+    if (!cur || cur.includes('%')) {
+      el.style[dim] = (dim === 'width' ? pxWidth(el) : pxHeight(el)) + 'px';
+    }
+  }
+
+  // Returns the active video's content aspect ratio (w/h), or null if unknown
+  function _videoAspect() {
+    const img = document.getElementById('feed');
+    if (!img.classList.contains('hidden') && img.naturalWidth && img.naturalHeight)
+      return img.naturalWidth / img.naturalHeight;
+    const vid = document.getElementById('feed-video');
+    if (!vid.classList.contains('hidden') && vid.videoWidth && vid.videoHeight)
+      return vid.videoWidth / vid.videoHeight;
+    return null;
+  }
+
+  document.getElementById('col-handle-12').addEventListener('mousedown', e => {
+    e.preventDefault();
+    ensurePx(document.getElementById('col1'), 'width');
+    ensurePx(document.getElementById('col2'), 'width');
+    _drag = { type:'col12', x0: e.clientX,
+              w1: pxWidth(document.getElementById('col1')),
+              w2: pxWidth(document.getElementById('col2')) };
+    document.getElementById('col-handle-12').classList.add('dragging');
+  });
+
+  // Double-click col-handle-12: fit col1 width to video (removes left/right black bars)
+  document.getElementById('col-handle-12').addEventListener('dblclick', e => {
+    e.preventDefault();
+    const ar = _videoAspect();
+    if (!ar) return;
+    const pane = document.getElementById('video-pane');
+    const col1 = document.getElementById('col1');
+    const col2 = document.getElementById('col2');
+    ensurePx(col1, 'width');
+    ensurePx(col2, 'width');
+    const targetW = Math.max(_MIN_W1, pxHeight(pane) * ar);
+    const dx = targetW - pxWidth(col1);
+    col1.style.width = targetW + 'px';
+    col2.style.width = Math.max(_MIN_W2, pxWidth(col2) - dx) + 'px';
+  });
+
+  document.getElementById('col-handle-23').addEventListener('mousedown', e => {
+    e.preventDefault();
+    ensurePx(document.getElementById('col2'), 'width');
+    _drag = { type:'col23', x0: e.clientX,
+              w2: pxWidth(document.getElementById('col2')) };
+    document.getElementById('col-handle-23').classList.add('dragging');
+  });
+
+  document.getElementById('row-handle').addEventListener('mousedown', e => {
+    e.preventDefault();
+    ensurePx(document.getElementById('video-pane'), 'height');
+    _drag = { type:'row', y0: e.clientY,
+              h: pxHeight(document.getElementById('video-pane')) };
+    document.getElementById('row-handle').classList.add('dragging');
+  });
+
+  // Double-click row-handle: fit pane height to video (removes top/bottom black bars)
+  document.getElementById('row-handle').addEventListener('dblclick', e => {
+    e.preventDefault();
+    const ar = _videoAspect();
+    if (!ar) return;
+    const pane = document.getElementById('video-pane');
+    const col1 = document.getElementById('col1');
+    ensurePx(pane, 'height');
+    const targetH = pxWidth(pane) / ar;
+    const maxH = pxHeight(col1) - 80;
+    pane.style.height = Math.max(80, Math.min(maxH, targetH)) + 'px';
+  });
+
+  document.addEventListener('mousemove', e => {
+    if (!_drag) return;
+    if (_drag.type === 'col12') {
+      // The 1↔2 divider only moves the boundary between col1 and col2; their
+      // combined width is conserved so col3 never changes. Once either hits its
+      // minimum the boundary stops instead of pushing into the third column.
+      const dx    = e.clientX - _drag.x0;
+      const total = _drag.w1 + _drag.w2;
+      const w1    = Math.min(Math.max(_drag.w1 + dx, _MIN_W1), total - _MIN_W2);
+      document.getElementById('col1').style.width = w1 + 'px';
+      document.getElementById('col2').style.width = (total - w1) + 'px';
+    } else if (_drag.type === 'col23') {
+      // col3 is flex-1, so widening col2 shrinks it — clamp so it keeps its min.
+      const dx     = e.clientX - _drag.x0;
+      const col1w  = pxWidth(document.getElementById('col1'));
+      const avail  = pxWidth(document.getElementById('main-cols')) - col1w - 14; // ~2 handles
+      const maxW2  = Math.max(_MIN_W2, avail - _MIN_W3);
+      document.getElementById('col2').style.width =
+        Math.min(Math.max(_drag.w2 + dx, _MIN_W2), maxW2) + 'px';
+    } else if (_drag.type === 'row') {
+      const dy = e.clientY - _drag.y0;
+      const col1   = document.getElementById('col1');
+      const maxH   = pxHeight(col1) - 80;   // leave room for stats + tabs
+      const minH   = Math.min(_MIN_PANE_H, maxH);   // don't crush the video below its aspect floor
+      document.getElementById('video-pane').style.height =
+        Math.max(minH, Math.min(maxH, _drag.h + dy)) + 'px';
+    }
+  });
+
+  document.addEventListener('mouseup', () => {
+    if (!_drag) return;
+    document.querySelectorAll('.col-handle,.row-handle').forEach(h => h.classList.remove('dragging'));
+    _drag = null;
+  });
+})();
+
+// ── Tab switching ─────────────────────────────────────────────────
+function switchTab(name) {
+  ['setup','homlog'].forEach(t => {
+    document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== name);
+    document.querySelector(`.tab[data-tab="${t}"]`).className =
+      `tab px-4 py-2 text-xs ${t===name ? 'tab-active' : 'tab-inactive'}`;
+  });
+  if (name === 'homlog') loadHomLog();
+}
+
+// ── Analysis-finished modal actions ───────────────────────────────
+function _showDoneModal() {
+  document.getElementById('done-modal').style.display = 'flex';
+}
+function _doneAnalyseAnother() {
+  document.getElementById('done-modal').style.display = 'none';
+  // Stay on the page in Video mode, ready for the next file.
+  switchTab('setup');
+}
+async function _doneViewInLog() {
+  document.getElementById('done-modal').style.display = 'none';
+  _doSetMode('recorded');                 // switch to Log mode (no active run, so no confirm)
+  await loadOutputs();
+  if (_allOutputs.length) {
+    await selectOutput(0);                 // newest run is first
+    switchTab('homlog');                   // jump straight to its homography track
+  }
+}
+
+// ── Video-element events: progress line + homography playback cursor ──
+function _wireVideoEvents() {
+  const v = document.getElementById('feed-video');
+
+  const syncFromVideo = () => {
+    if (_currentMode !== 'recorded') return;
+    if (v.duration) _setProgress(v.currentTime / v.duration);
+    if (_homData)   _homSetPlayCursor(_homTimeToIdx(v.currentTime));
+  };
+
+  v.addEventListener('timeupdate',     syncFromVideo);
+  v.addEventListener('seeked',         syncFromVideo);
+  v.addEventListener('loadedmetadata', syncFromVideo);
+  // Clear the cursor/progress when leaving a clip
+  v.addEventListener('emptied', () => { _setProgress(null); _homSetPlayCursor(null); });
+}
+document.addEventListener('DOMContentLoaded', _wireVideoEvents);
+
+// ── Homography chart resize grips ─────────────────────────────────
+// Four independent grips. The inner grips lie on the XY plot's right/bottom
+// edges and resize the trajectory itself (its column/row also holds the matching
+// time plot, so the X/Y axes stay aligned); the outer grips lie on the grid's
+// far edges and resize the dedicated time plots.
+(function _wireHomGrips() {
+  const grid = document.getElementById('hom-traj-grid');
+  if (!grid) return;
+  const num = (name, d) => {
+    const v = parseFloat(getComputedStyle(grid).getPropertyValue(name));
+    return isNaN(v) ? d : v;
+  };
+  const GRIPS = {
+    'hom-grip-w-main': { v:'--hom-main-w', axis:'x', def:340, min:140, max:620 },
+    'hom-grip-w-side': { v:'--hom-side-w', axis:'x', def:150, min:70,  max:400 },
+    'hom-grip-h-main': { v:'--hom-main-h', axis:'y', def:230, min:120, max:520 },
+    'hom-grip-h-bot':  { v:'--hom-bot-h',  axis:'y', def:110, min:60,  max:340 },
+  };
+  let drag = null;
+  Object.keys(GRIPS).forEach(id => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.addEventListener('mousedown', e => {
+      e.preventDefault();
+      const g = GRIPS[id];
+      drag = { g, start: num(g.v, g.def), x0: e.clientX, y0: e.clientY };
+      el.classList.add('dragging');
+    });
+  });
+  document.addEventListener('mousemove', e => {
+    if (!drag) return;
+    const g = drag.g;
+    const delta = g.axis === 'x' ? (e.clientX - drag.x0) : (e.clientY - drag.y0);
+    const val   = Math.max(g.min, Math.min(g.max, drag.start + delta));
+    grid.style.setProperty(g.v, val + 'px');
+    [_homTraj, _homX, _homY].forEach(c => c && c.resize());
+  });
+  document.addEventListener('mouseup', () => {
+    if (!drag) return;
+    document.querySelectorAll('[id^="hom-grip-"].dragging')
+      .forEach(g => g.classList.remove('dragging'));
+    [_homTraj, _homX, _homY].forEach(c => c && c.resize());
+    drag = null;
+  });
+})();
+
+// ── Keep the col-3 trajectory canvas matched to its column width ──
+// drawWorldMap sizes the canvas from clientWidth, but only runs on data change;
+// a column-resize leaves it stale. Redraw it whenever the panel width changes.
+(function _wireTrajResize() {
+  const panel = document.getElementById('detail-panel');
+  if (!panel || !window.ResizeObserver) return;
+  let raf = null;
+  const ro = new ResizeObserver(() => {
+    if (raf) cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => {
+      if (_detailId !== null &&
+          !document.getElementById('detail-content').classList.contains('hidden')) {
+        drawWorldMap(_detailId);
+      }
+    });
+  });
+  ro.observe(panel);
+})();
+</script>
+
+<!-- ── Analysis-finished modal ───────────────────────────────── -->
+<div id="done-modal" class="fixed inset-0 bg-black/60 items-center justify-center z-50" style="display:none">
+  <div class="bg-[#1e2130] border border-[#3a4060] rounded-lg p-6 max-w-sm w-full mx-4 shadow-2xl">
+    <h3 class="text-slate-200 font-semibold mb-2 inline-flex items-center gap-2">
+      <span class="text-green-400" data-icon="play"></span> Analysis complete
+    </h3>
+    <p class="text-slate-400 text-sm mb-5">The video has finished processing. View the results in the Log, or analyse another video.</p>
+    <div class="flex gap-3 justify-end">
+      <button onclick="_doneAnalyseAnother()"
+        class="px-4 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 text-sm">Analyse another</button>
+      <button onclick="_doneViewInLog()"
+        class="px-4 py-1.5 rounded bg-indigo-600 hover:bg-indigo-500 text-white text-sm">View in Log</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Mode-switch confirmation modal ────────────────────────── -->
+<div id="switch-modal" class="fixed inset-0 bg-black/60 items-center justify-center z-50" style="display:none">
+  <div class="bg-[#1e2130] border border-[#3a4060] rounded-lg p-6 max-w-sm w-full mx-4 shadow-2xl">
+    <h3 class="text-slate-200 font-semibold mb-2">Pipeline is active</h3>
+    <p id="switch-modal-msg" class="text-slate-400 text-sm mb-5"></p>
+    <div class="flex gap-3 justify-end">
+      <button onclick="closeSwitchModal()"
+        class="px-4 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 text-sm">Stay</button>
+      <button onclick="confirmModeSwitch()"
+        class="px-4 py-1.5 rounded bg-red-700 hover:bg-red-600 text-white text-sm">Stop &amp; Switch</button>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

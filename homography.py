@@ -148,6 +148,15 @@ class FlowTracker:
         self.prev_gray = gray
         self.mean_error = 0.0
 
+    def reset(self):
+        """Re-baseline the tracker: zero the cumulative transform and drop tracked
+        features so the next frame becomes the new ground reference. Use after the
+        drone is repositioned, when accumulated flow no longer matches reality."""
+        self.prev_gray = None
+        self.prev_pts = None
+        self.H_cumulative = np.eye(3, dtype=np.float64)
+        self.mean_error = 0.0
+
     @property
     def is_reliable(self):
         return (
@@ -183,3 +192,19 @@ def project_detections(sv_detections, H_flow, pixel_to_world_fn):
             result[int(tid)] = world
 
     return result
+
+
+def drone_ground_xy(H_flow, pixel_to_world_fn, width, height):
+    """
+    Estimate the drone's ground track in world metres (launch-frame coordinates).
+
+    Maps the current image-centre pixel back to the launch frame via H_flow
+    (current → launch) and projects it onto the ground plane. As the drone
+    translates, this centre-of-view ground point sweeps with it, so the change
+    over time approximates the drone's ground motion. Returns (x_m, y_m) or None
+    if the ray misses the ground (e.g. centre above the horizon).
+    """
+    pt = H_flow @ np.array([width / 2.0, height / 2.0, 1.0])
+    if abs(pt[2]) < 1e-9:
+        return None
+    return pixel_to_world_fn(pt[0] / pt[2], pt[1] / pt[2])

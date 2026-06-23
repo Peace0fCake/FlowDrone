@@ -1,3 +1,7 @@
+# torch +cpu wheels are not on PyPI; requires PyTorch's own index
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+flask==3.1.1
 certifi==2026.5.20
 charset-normalizer==3.4.7
 contourpy==1.3.3
@@ -18,7 +22,7 @@ opencv-python==4.13.0.92
 packaging==26.2
 pillow==12.2.0
 polars==1.41.1
-polars-runtime-32==1.41.1
+polars-runtime-32==1.41.1; sys_platform == "win32"
 psutil==7.2.2
 pydeprecate==0.7.0
 pyparsing==3.3.2

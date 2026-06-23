@@ -12,6 +12,69 @@ CLASS_NAMES = {
 }
 
 
+def rolling_avg_speed(smooth_speeds):
+    """Average of Kalman-smoothed speeds after warmup: all points up to frame 15,
+    then a fixed trailing window. Returns None until warmup is complete. Pure
+    function so the dashboard can re-derive it from a saved track's stored series."""
+    valid = smooth_speeds[config.SPEED_WARMUP_FRAMES:]
+    if not valid:
+        return None
+    window = valid if len(smooth_speeds) <= 15 else valid[-config.SPEED_WINDOW_SIZE:]
+    return sum(window) / len(window)
+
+
+def speed_confidence(track_length):
+    """Qualitative speed confidence from track length."""
+    if track_length < config.MIN_TRACK_LENGTH:
+        return "low"
+    if track_length < 20:
+        return "medium"
+    return "high"
+
+
+def max_sustained_speed(speeds, times, window_s):
+    """
+    Highest speed sustained over a moving `window_s`-second window: the maximum,
+    over every such window, of the mean speed within it. `speeds` and `times` are
+    parallel lists (one timestamp per speed sample); returns None if empty.
+
+    The window is clamped to the track's own duration, so a vehicle visible for
+    less than `window_s` (common from altitude — cars cross frame in 2-4 s) still
+    yields its best sustained speed (over its whole span) instead of nothing,
+    while longer tracks get the strict `window_s` sustained peak that ignores
+    brief spikes.
+
+    Two pointers sweep the (monotonic) timestamps while a prefix-sum gives each
+    window's mean in O(1), so the whole scan is O(n). Pure function so both the
+    live pipeline and the dashboard's backfill of older runs can share it.
+    """
+    n = len(speeds)
+    if n < 2 or len(times) != n:
+        return None
+    span = times[-1] - times[0]
+    if span <= 0:
+        return None
+    win = min(window_s, span)            # short tracks: best over their full span
+
+    prefix = [0.0]
+    for s in speeds:
+        prefix.append(prefix[-1] + s)
+
+    best = None
+    j = 0
+    for i in range(n):
+        if j < i:
+            j = i
+        while j < n and times[j] - times[i] < win:
+            j += 1
+        if j >= n:                       # no full window starts at i or later
+            break
+        mean = (prefix[j + 1] - prefix[i]) / (j - i + 1)
+        if best is None or mean > best:
+            best = mean
+    return best
+
+
 class _KalmanSpeed:
     """1-D Kalman filter for smoothing noisy per-frame speed measurements."""
 
@@ -42,6 +105,7 @@ class Vehicle:
         self.timestamps     = [timestamp]
         self.raw_speeds     = []            # per-frame km/h before smoothing
         self.smooth_speeds  = []            # Kalman-smoothed km/h
+        self.speed_timestamps = []          # timestamp of each smooth_speeds sample
         self.entry_timestamp = timestamp
         self.entry_position  = world_pos
         self.track_length   = 1
@@ -82,13 +146,31 @@ class Vehicle:
             if dt > 0:
                 dist_m = math.hypot(p1[0] - p0[0], p1[1] - p0[1])
                 speed_kmh = (dist_m / dt) * 3.6
-                self.raw_speeds.append(speed_kmh)
-                self.smooth_speeds.append(self._kalman.update(speed_kmh))
 
-        # Flag check
-        avg = self.rolling_avg_speed()
-        if avg is not None:
-            self.flagged = avg > config.SPEED_LIMIT_KMH * (1 + config.SPEED_LIMIT_MARGIN)
+                # Hard speed ceiling — discard physically implausible single-frame spikes
+                if speed_kmh > config.MAX_PLAUSIBLE_SPEED_KMH:
+                    speed_kmh = None
+
+                # Spike suppression — discard if N× above current rolling average
+                if speed_kmh is not None:
+                    avg = self.rolling_avg_speed()
+                    if avg is not None and avg > 0 and speed_kmh > avg * config.SPEED_SPIKE_FACTOR:
+                        speed_kmh = None
+
+                if speed_kmh is not None:
+                    self.raw_speeds.append(speed_kmh)
+                    self.smooth_speeds.append(self._kalman.update(speed_kmh))
+                    self.speed_timestamps.append(self.timestamps[-1])
+
+        # Flag check — based on the fastest speed sustained over SPEED_FLAG_WINDOW_S
+        # seconds. Requires a minimum observation span first, so a brief noisy
+        # fragment can't trip the limit; once tripped it stays set (the sustained
+        # max only grows).
+        sustained = self.max_sustained_speed()
+        span = (self.speed_timestamps[-1] - self.speed_timestamps[0]
+                if len(self.speed_timestamps) >= 2 else 0.0)
+        if sustained is not None and span >= config.SPEED_MIN_FLAG_SPAN_S:
+            self.flagged = sustained > config.SPEED_LIMIT_KMH * (1 + config.SPEED_LIMIT_MARGIN)
 
     # ------------------------------------------------------------------
     # Speed reporting
@@ -100,23 +182,25 @@ class Vehicle:
         Uses all available points up to frame 15, then a fixed trailing window.
         Returns None until warmup is complete.
         """
-        valid = self.smooth_speeds[config.SPEED_WARMUP_FRAMES:]
-        if not valid:
-            return None
-        if len(self.smooth_speeds) <= 15:
-            window = valid                           # expand window while track is young
-        else:
-            window = valid[-config.SPEED_WINDOW_SIZE:]  # fixed trailing window
-        return sum(window) / len(window)
+        return rolling_avg_speed(self.smooth_speeds)
+
+    def max_sustained_speed(self, window_s=None):
+        """
+        Highest speed the vehicle held continuously for at least `window_s`
+        seconds. Returns None until the track spans one window. See the module
+        function `max_sustained_speed` for the algorithm.
+        """
+        window_s = config.SPEED_FLAG_WINDOW_S if window_s is None else window_s
+        return max_sustained_speed(
+            self.smooth_speeds[config.SPEED_WARMUP_FRAMES:],
+            self.speed_timestamps[config.SPEED_WARMUP_FRAMES:],
+            window_s,
+        )
 
     @property
     def speed_confidence(self):
         """Qualitative confidence based on track length."""
-        if self.track_length < config.MIN_TRACK_LENGTH:
-            return "low"
-        if self.track_length < 20:
-            return "medium"
-        return "high"
+        return speed_confidence(self.track_length)
 
     def display_speed(self):
         avg = self.rolling_avg_speed()
@@ -133,7 +217,9 @@ class TrackManager:
     Handles new/existing tracks, crop extraction, re-ID, and track closure.
     """
 
-    _MIN_CROP_AREA = 1500   # pixels², below this skip reference crop
+    _MIN_CROP_AREA = 700    # pixels², below this skip reference crop. Kept low so
+                            # vehicles seen from high altitude (~30-50px boxes) still
+                            # capture a usable thumbnail for the detail panel.
 
     def __init__(self):
         self.active = {}   # tracker_id -> Vehicle
@@ -164,7 +250,7 @@ class TrackManager:
 
             if tid not in self.active:
                 # New track: attempt re-ID first
-                matched = self._attempt_reid(crop, timestamp)
+                matched = self._attempt_reid(crop, timestamp, world_pos, cls_id)
                 if matched is not None:
                     vehicle = matched
                     vehicle.reidentified = True
@@ -196,18 +282,83 @@ class TrackManager:
             max(0, x1 - margin): min(w, x2 + margin),
         ].copy()
 
-    def _attempt_reid(self, crop, timestamp):
-        if crop is None or not self.closed:
+    def _attempt_reid(self, crop, timestamp, world_pos=None, class_id=None):
+        if not self.closed:
             return None
+        if crop is None and world_pos is None:
+            return None
+
         best_score = config.REID_SIMILARITY_THRESHOLD
         best_vehicle = None
-        for _, vehicle in self.closed:
-            if vehicle.reference_crop is None:
+
+        for close_ts, vehicle in self.closed:
+            dt = max(timestamp - close_ts, 1e-6)
+            last_pos = vehicle.positions[-1] if vehicle.positions else None
+            avg_speed = vehicle.rolling_avg_speed()
+            track_parked = avg_speed is not None and avg_speed < config.REID_PARKED_THRESHOLD_KMH
+
+            # ── Position-based gates (only when world coords are available) ──
+            if world_pos is not None and last_pos is not None:
+                actual_dist = math.hypot(
+                    world_pos[0] - last_pos[0],
+                    world_pos[1] - last_pos[1],
+                )
+
+                # Parked-zone fast path ─────────────────────────────────────
+                # A stationary track with a close same-class detection is almost
+                # certainly the same vehicle. Use a relaxed histogram bar (or none
+                # if crops are unavailable) to prevent fragmentation of parked cars.
+                if (track_parked
+                        and actual_dist <= config.REID_PARKED_PROXIMITY_M
+                        and class_id is not None
+                        and class_id in vehicle.class_counts):
+                    if crop is not None and vehicle.reference_crop is not None:
+                        hist = _histogram_similarity(crop, vehicle.reference_crop)
+                        relaxed = config.REID_SIMILARITY_THRESHOLD * 0.6
+                        if hist >= relaxed and hist > best_score:
+                            best_score = hist
+                            best_vehicle = vehicle
+                    else:
+                        # No crops — position + class is sufficient for a stationary vehicle
+                        if 0.99 > best_score:
+                            best_score = 0.99
+                            best_vehicle = vehicle
+                    continue  # skip remaining gates for this candidate
+
+                # Acceleration gate ─────────────────────────────────────────
+                # Maximum distance reachable given last known speed + extreme accel.
+                v0 = (vehicle.smooth_speeds[-1] / 3.6) if vehicle.smooth_speeds else 0.0
+                max_dist = v0 * dt + 0.5 * config.REID_MAX_ACCEL_MS2 * dt ** 2
+                if actual_dist > max_dist:
+                    continue  # physically impossible
+
+                # Deceleration gate ─────────────────────────────────────────
+                # Mirror of the accel gate: a track moving at v0 can't reappear
+                # almost where it vanished — that needs impossible braking. This is
+                # the key guard against merging a moving vehicle onto a slow/parked
+                # one nearby, a bad match that would corrupt the original's speed and
+                # let a real speeder slip past the flag. Only bites fast tracks
+                # (min_dist is 0 for slow ones), so it never over-fragments parked cars.
+                min_dist = max(0.0, v0 * dt - 0.5 * config.REID_MAX_ACCEL_MS2 * dt ** 2)
+                if actual_dist < min_dist:
+                    continue
+
+                # Speed-state consistency ───────────────────────────────────
+                # A parked track that implies fast movement outside its proximity
+                # zone must be a false match (different vehicle on nearby road).
+                if track_parked:
+                    implied_kmh = (actual_dist / dt) * 3.6
+                    if implied_kmh > config.REID_PARKED_THRESHOLD_KMH * 3:
+                        continue
+
+            # ── Histogram similarity (normal threshold) ──────────────────
+            if vehicle.reference_crop is None or crop is None:
                 continue
             score = _histogram_similarity(crop, vehicle.reference_crop)
             if score > best_score:
                 best_score = score
                 best_vehicle = vehicle
+
         return best_vehicle
 
     def _expire_closed(self, timestamp):
